@@ -1,8 +1,15 @@
-[{
-      "relation": ["delegate_permission/common.handle_all_urls"],
-      "target": {
-        "namespace": "android_app",
-        "package_name": "app.netlify.grand_boba_33d851.twa",
-        "sha256_cert_fingerprints": ["8C:19:F8:27:D5:B5:F9:71:EC:F7:A0:A8:2B:BC:50:12:9F:FA:20:5A:CD:6C:6B:7A:A1:5F:82:E5:A7:4A:61:D8"]
-      }
-    }]
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "app.netlify.grand_boba_33d851.twa",
+      "sha256_cert_fingerprints": [
+        "86:D8:1A:11:02:0D:7D:90:4C:42:E4:8F:4F:31:2D:43:48:05:75:CB:1C:8E:E3:D0:0E:96:05:8A:11:CE:95:A9",
+        "8C:19:F8:27:D5:B5:F9:71:EC:F7:A0:A8:2B:BC:50:12:9F:FA:20:5A:CD:6C:6B:7A:A1:5F:82:E5:A7:4A:61:D8"
+      ]
+    }
+  }
+]
