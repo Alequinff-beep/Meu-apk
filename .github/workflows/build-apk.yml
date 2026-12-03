@@ -5,10 +5,16 @@ on:
     branches: [ main ]
     paths-ignore:
       - 'README.md'
-  workflow_dispatch:   # permite rodar manualmente pelo botão "Run workflow"
+  workflow_dispatch:
 
 permissions:
-  contents: write      # necessário para publicar o APK em Releases
+  contents: write
+
+env:
+  # Senha de uma chave TEMPORÁRIA gerada durante o build (não é segredo e
+  # não fica salva em lugar nenhum). Por isso o build roda sem configurar nada.
+  BUBBLEWRAP_KEYSTORE_PASSWORD: iaraapp2026
+  BUBBLEWRAP_KEY_PASSWORD: iaraapp2026
 
 jobs:
   build:
@@ -36,17 +42,17 @@ jobs:
             "$JAVA_HOME" "${ANDROID_SDK_ROOT:-$ANDROID_HOME}" > "$HOME/.bubblewrap/config.json"
           cat "$HOME/.bubblewrap/config.json"
 
-      - name: Restaurar a chave de assinatura (keystore)
-        run: echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > android.keystore
-
-      - name: Definir versão e dados de assinatura
+      - name: Gerar uma chave de assinatura na hora
         run: |
-          jq --arg alias "${{ secrets.KEY_ALIAS }}" \
-             --argjson code "${{ github.run_number }}" \
-             '.signingKey.path = "./android.keystore"
-              | .signingKey.alias = $alias
-              | .appVersionCode = $code
-              | .appVersionName = ("1.0." + ($code | tostring))' \
+          keytool -genkeypair -v -keystore iara.keystore -alias iara \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass "$BUBBLEWRAP_KEYSTORE_PASSWORD" -keypass "$BUBBLEWRAP_KEY_PASSWORD" \
+            -dname "CN=Iara App, O=Iara, C=BR"
+
+      - name: Definir a versão do app
+        run: |
+          jq --argjson code "${{ github.run_number }}" \
+             '.appVersionCode = $code | .appVersionName = ("1.0." + ($code | tostring))' \
              twa-manifest.json > twa-manifest.tmp.json && mv twa-manifest.tmp.json twa-manifest.json
           cat twa-manifest.json
 
@@ -54,12 +60,9 @@ jobs:
         run: bubblewrap update --skipPwaValidation
 
       - name: Compilar o APK assinado
-        env:
-          BUBBLEWRAP_KEYSTORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          BUBBLEWRAP_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: bubblewrap build --skipPwaValidation
 
-      - name: Renomear os arquivos de saída
+      - name: Renomear a saída
         run: |
           [ -f app-release-signed.apk ] && cp app-release-signed.apk "iara-${{ github.run_number }}.apk" || true
           [ -f app-release-bundle.aab ] && cp app-release-bundle.aab "iara-${{ github.run_number }}.aab" || true
@@ -79,7 +82,7 @@ jobs:
         with:
           tag_name: build-${{ github.run_number }}
           name: Iara APK (build ${{ github.run_number }})
-          body: APK gerado automaticamente a partir do commit ${{ github.sha }}.
+          body: APK gerado automaticamente do commit ${{ github.sha }}.
           files: |
             iara-*.apk
             iara-*.aab

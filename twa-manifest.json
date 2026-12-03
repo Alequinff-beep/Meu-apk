@@ -18,8 +18,8 @@
   "maskableIconUrl": "https://grand-boba-33d851.netlify.app/icon-maskable.png",
   "splashScreenFadeOutDuration": 300,
   "signingKey": {
-    "path": "./android.keystore",
-    "alias": "my-key-alias"
+    "path": "./iara.keystore",
+    "alias": "iara"
   },
   "appVersionName": "1.0.0",
   "appVersionCode": 1,
