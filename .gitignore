@@ -1,0 +1,12 @@
+# Segredos e artefatos de build — nunca comitar
+*.keystore
+android.keystore
+*.apk
+*.aab
+key.properties
+node_modules/
+# Projeto Android gerado pelo Bubblewrap no CI
+/app/
+/.gradle/
+/build/
+twa-manifest-*.json

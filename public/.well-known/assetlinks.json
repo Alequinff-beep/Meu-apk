@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "app.netlify.grand_boba_33d851.twa",
+        "sha256_cert_fingerprints": ["8C:19:F8:27:D5:B5:F9:71:EC:F7:A0:A8:2B:BC:50:12:9F:FA:20:5A:CD:6C:6B:7A:A1:5F:82:E5:A7:4A:61:D8"]
+      }
+    }]

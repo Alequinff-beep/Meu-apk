@@ -1,0 +1,4 @@
+# O site é servido a partir da pasta public/
+[build]
+  publish = "public"
+  command = ""
