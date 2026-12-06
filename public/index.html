@@ -365,7 +365,7 @@ h4{font:600 15px Outfit,sans-serif;margin:18px 0 8px}
     <button type="button" id="dCfg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 1v3M12 20v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M1 12h3M20 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>Ajustes</button>
     <button type="button" id="dUse"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 14l3-4 3 3 4-6"/></svg>Uso e custo</button>
     <button type="button" id="dData"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>Backup das conversas</button>
-    <button type="button" id="dAbout"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v4h1"/></svg>Sobre a Iara<small>v2.0</small></button>
+    <button type="button" id="dAbout"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v4h1"/></svg>Sobre a Iara<small>v2.1</small></button>
   </div>
 </aside>
 <main id="main"><p class="note" id="note" hidden>Versão de teste: aqui dentro do Claude quem responde é o Claude, porque outras IAs não podem ser chamadas daqui, e o Python pode ser bloqueado. No app instalado, vale a IA que você escolher.</p><div class="wrap" id="chat"></div></main>
@@ -542,7 +542,7 @@ h4{font:600 15px Outfit,sans-serif;margin:18px 0 8px}
 <dialog id="aboutDlg" aria-labelledby="abT">
   <div class="dh"><h3 id="abT">Sobre</h3><button class="ico link" type="button" data-close aria-label="Fechar">✕</button></div>
   <div class="db">
-    <div style="text-align:center"><span class="av big"><svg><use href="#spark"/></svg></span><h2 style="font:700 26px Outfit,sans-serif;margin:6px 0 2px"><span id="aboutName">Iara</span></h2><p class="hint">Assistente de IA focada em código · versão 2.0</p></div>
+    <div style="text-align:center"><span class="av big"><svg><use href="#spark"/></svg></span><h2 style="font:700 26px Outfit,sans-serif;margin:6px 0 2px"><span id="aboutName">Iara</span></h2><p class="hint">Assistente de IA focada em código · versão 2.1</p></div>
     <p>A Iara conversa, programa e roda Python, JavaScript e PHP no próprio aparelho. Você conecta a IA que quiser (DeepSeek, ChatGPT, Gemini, Claude e outras) com a sua chave.</p>
     <h4>Criar uma chave de API</h4>
     <div id="aboutKeys" class="aboutlinks"></div>
@@ -577,7 +577,7 @@ h4{font:600 15px Outfit,sans-serif;margin:18px 0 8px}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
 <script>
 {
-const VERSION = '2.0';
+const VERSION = '2.1';
 const TEST = !!(window.claude && typeof window.claude.use === 'function') || /claude/.test(location.hostname);
 
 /* ---------- provedores de IA ---------- */
@@ -1155,6 +1155,87 @@ if($('dTerm')) $('dTerm').onclick = () => { drawer(false); openTerm(); };
 /* ---------- Biblioteca de exemplos ---------- */
 const SNIPPETS = {
 python: [
+  ['Força da senha', 'Verifica se uma senha é forte', `import re
+
+def forca(s):
+    pontos = 0
+    if len(s) >= 8: pontos += 1
+    if re.search(r"[a-z]", s) and re.search(r"[A-Z]", s): pontos += 1
+    if re.search(r"\\d", s): pontos += 1
+    if re.search(r"[^A-Za-z0-9]", s): pontos += 1
+    return ["Muito fraca", "Fraca", "Média", "Boa", "Forte"][pontos]
+
+for senha in ["123456", "iara2026", "Iara@2026!"]:
+    print(f"{senha:<14} -> {forca(senha)}")
+`],
+  ['Validar CPF e CNPJ', 'Confere se o documento é válido', `def valida_cpf(cpf):
+    cpf = "".join(filter(str.isdigit, cpf))
+    if len(cpf) != 11 or cpf == cpf[0] * 11: return False
+    for i in (9, 10):
+        soma = sum(int(cpf[n]) * ((i + 1) - n) for n in range(i))
+        d = (soma * 10) % 11 % 10
+        if d != int(cpf[i]): return False
+    return True
+
+print("CPF 111.444.777-35:", valida_cpf("111.444.777-35"))
+print("CPF 123.456.789-00:", valida_cpf("123.456.789-00"))
+`],
+  ['Validar e-mail', 'Checa o formato do e-mail', `import re
+
+padrao = r"^[\\w.\\-+]+@[\\w\\-]+\\.[\\w.\\-]+$"
+for email in ["ana@gmail.com", "ola@site", "x@y.com.br"]:
+    ok = bool(re.match(padrao, email))
+    print(f"{email:<18} {'válido' if ok else 'inválido'}")
+`],
+  ['Palíndromo', 'Verifica se lê igual de trás pra frente', `def palindromo(texto):
+    s = "".join(c.lower() for c in texto if c.isalnum())
+    return s == s[::-1]
+
+for t in ["arara", "Ana", "Python", "Socorram-me, subi no onibus em Marrocos"]:
+    print(f"{t!r:<45} {palindromo(t)}")
+`],
+  ['Contador de palavras', 'As palavras que mais aparecem', `from collections import Counter
+
+texto = """a iara é top a iara roda python a iara corrige codigo"""
+contagem = Counter(texto.lower().split())
+for palavra, n in contagem.most_common(5):
+    print(f"{palavra:<10} {n}x  {'█' * n}")
+`],
+  ['Calculadora de IMC', 'Índice de massa corporal', `def imc(peso, altura):
+    v = peso / altura ** 2
+    faixa = ("abaixo do peso" if v < 18.5 else
+             "peso normal"    if v < 25   else
+             "sobrepeso"      if v < 30   else "obesidade")
+    return v, faixa
+
+valor, faixa = imc(72, 1.75)
+print(f"IMC: {valor:.1f} ({faixa})")
+`],
+  ['Ano bissexto', 'Descobre se o ano tem 29 de fevereiro', `def bissexto(a):
+    return a % 4 == 0 and (a % 100 != 0 or a % 400 == 0)
+
+for ano in [2024, 2025, 2000, 1900]:
+    print(ano, "->", "bissexto" if bissexto(ano) else "normal")
+`],
+  ['Conversor de bases', 'Decimal para binário, octal e hex', `n = 2026
+print(f"Decimal: {n}")
+print(f"Binário: {bin(n)[2:]}")
+print(f"Octal:   {oct(n)[2:]}")
+print(f"Hexa:    {hex(n)[2:].upper()}")
+`],
+  ['Tabuada', 'Monta a tabuada de um número', `num = 7
+for i in range(1, 11):
+    print(f"{num} x {i:>2} = {num * i}")
+`],
+  ['Ordenação visual', 'Bubble sort passo a passo', `nums = [5, 2, 9, 1, 7, 3]
+print("início:", nums)
+for i in range(len(nums)):
+    for j in range(len(nums) - 1 - i):
+        if nums[j] > nums[j + 1]:
+            nums[j], nums[j + 1] = nums[j + 1], nums[j]
+    print("passo", i + 1, nums)
+print("final: ", nums)
+`],
   ['Olá mundo', 'Seu primeiro programa', `print("Olá, mundo!")
 nome = "Iara"
 print(f"Bem-vindo ao terminal, {nome}!")
@@ -1213,6 +1294,44 @@ print("Senha:", senha)
 `]
 ],
 javascript: [
+  ['Força da senha', 'Verifica se a senha é forte', `function forca(s){
+  let p = 0;
+  if(s.length >= 8) p++;
+  if(/[a-z]/.test(s) && /[A-Z]/.test(s)) p++;
+  if(/[0-9]/.test(s)) p++;
+  if(/[^A-Za-z0-9]/.test(s)) p++;
+  return ["Muito fraca","Fraca","Média","Boa","Forte"][p];
+}
+["123456","iara2026","Iara@2026!"].forEach(s => console.log(s, "->", forca(s)));
+`],
+  ['Validar e-mail', 'Checa o formato', `const re = /^[\\w.\\-+]+@[\\w\\-]+\\.[\\w.\\-]+$/;
+["ana@gmail.com","ola@site","x@y.com.br"].forEach(e =>
+  console.log(e, re.test(e) ? "válido" : "inválido"));
+`],
+  ['Validar CNPJ', 'Confere se o CNPJ é válido', `function validaCNPJ(c){
+  c = c.replace(/[^0-9]/g, "");
+  if(c.length !== 14 || /^(\\d)\\1+$/.test(c)) return false;
+  const calc = (base) => {
+    let soma = 0, peso = base - 7;
+    for(let i = 0; i < base; i++){ soma += +c[i] * peso--; if(peso < 2) peso = 9; }
+    const r = soma % 11;
+    return r < 2 ? 0 : 11 - r;
+  };
+  return calc(12) === +c[12] && calc(13) === +c[13];
+}
+console.log("11.222.333/0001-81 ->", validaCNPJ("11.222.333/0001-81"));
+`],
+  ['Contar palavras', 'Conta palavras e caracteres', `const texto = "a iara roda python no celular";
+console.log("Palavras:", texto.trim().split(/\\s+/).length);
+console.log("Caracteres:", texto.length);
+console.log("Sem espaços:", texto.replace(/\\s/g, "").length);
+`],
+  ['Palíndromo', 'Lê igual de trás pra frente?', `function ehPalindromo(t){
+  const s = t.toLowerCase().replace(/[^a-z0-9]/g, "");
+  return s === [...s].reverse().join("");
+}
+["arara","Python","Ana"].forEach(t => console.log(t, "->", ehPalindromo(t)));
+`],
   ['Olá mundo', 'Seu primeiro programa', `console.log("Olá, mundo!");
 const nome = "Iara";
 console.log(\`Bem-vindo, \${nome}!\`);
@@ -1249,6 +1368,40 @@ console.log(fmt(1000000));
 `]
 ],
 php: [
+  ['Validar e-mail', 'Usa o filtro nativo do PHP', `<?php
+foreach (["ana@gmail.com", "ola@site", "x@y.com.br"] as $e) {
+    $ok = filter_var($e, FILTER_VALIDATE_EMAIL) ? "válido" : "inválido";
+    echo str_pad($e, 18) . $ok . "\\n";
+}
+`],
+  ['Força da senha', 'Verifica se a senha é forte', `<?php
+function forca(string $s): string {
+    $p = 0;
+    if (strlen($s) >= 8) $p++;
+    if (preg_match("/[a-z]/", $s) && preg_match("/[A-Z]/", $s)) $p++;
+    if (preg_match("/[0-9]/", $s)) $p++;
+    if (preg_match("/[^A-Za-z0-9]/", $s)) $p++;
+    return ["Muito fraca","Fraca","Média","Boa","Forte"][$p];
+}
+foreach (["123456","iara2026","Iara@2026!"] as $s) echo "$s -> " . forca($s) . "\\n";
+`],
+  ['Palíndromo', 'Lê igual de trás pra frente?', `<?php
+function palindromo(string $t): bool {
+    $s = preg_replace("/[^a-z0-9]/", "", strtolower($t));
+    return $s === strrev($s);
+}
+foreach (["arara","Python","Ana"] as $t)
+    echo "$t -> " . (palindromo($t) ? "sim" : "não") . "\\n";
+`],
+  ['Gerador de slug', 'Transforma título em URL', `<?php
+function slug(string $t): string {
+    $t = strtolower(trim($t));
+    $t = preg_replace("/[^a-z0-9]+/", "-", $t);
+    return trim($t, "-");
+}
+echo slug("Minha Primeira API em PHP!") . "\\n";
+echo slug("Iara 2.0 -- top demais") . "\\n";
+`],
   ['Olá mundo', 'Seu primeiro programa', `<?php
 echo "Olá, mundo!\\n";
 $nome = "Iara";
