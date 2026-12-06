@@ -3,8 +3,10 @@ package com.alequinff.gameturbo
 import android.Manifest
 import android.app.Activity
 import android.app.ActivityManager
+import android.app.AlertDialog
 import android.app.NotificationManager
 import android.content.ContentUris
+import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
@@ -14,6 +16,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
@@ -21,75 +24,139 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.StatFs
 import android.os.storage.StorageManager
 import android.provider.BaseColumns
 import android.provider.MediaStore
 import android.provider.Settings
+import android.text.Editable
 import android.text.TextUtils
+import android.text.TextWatcher
 import android.text.format.Formatter
+import android.util.Size
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.CheckBox
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 class MainActivity : Activity() {
 
-    private data class AppItem(val label: String, val pkg: String, val icon: Drawable, val isGame: Boolean)
-    private data class BigFile(val uri: Uri, val name: String, val size: Long, val folder: String)
+    private data class AppItem(
+        val label: String,
+        val pkg: String,
+        val icon: Drawable,
+        val isGame: Boolean,
+        val lastPlayed: Long
+    )
 
-    // ---------- Cores ----------
-    private val bgColor = Color.parseColor("#0B0F1A")
-    private val cardColor = Color.parseColor("#161C2C")
-    private val trackColor = Color.parseColor("#262F45")
-    private val accent = Color.parseColor("#00E5FF")
-    private val accent2 = Color.parseColor("#FF2E88")
-    private val textColor = Color.parseColor("#F2F5FA")
-    private val muted = Color.parseColor("#8A93A6")
-    private val okColor = Color.parseColor("#3DDC84")
-    private val warnColor = Color.parseColor("#FFB020")
-    private val hotColor = Color.parseColor("#FF4D4D")
+    private data class MediaFile(
+        val uri: Uri,
+        val name: String,
+        val size: Long,
+        val folder: String,
+        val date: Long,
+        val group: Int = -1,
+        val original: Boolean = false
+    )
+
+    private class Shortcut(val title: String, val subtitle: String, val action: () -> Unit)
+
+    // ---------------- Paleta ----------------
+    private val cBg = Color.parseColor("#0A0A0B")
+    private val cSurface = Color.parseColor("#131316")
+    private val cBorder = Color.parseColor("#232329")
+    private val cTrack = Color.parseColor("#26262D")
+    private val cText = Color.parseColor("#F4F4F5")
+    private val cMuted = Color.parseColor("#8B8B94")
+    private val cFaint = Color.parseColor("#5A5A64")
+    private val cAccent = Color.parseColor("#9B87F5")
+    private val cGood = Color.parseColor("#4ADE80")
+    private val cWarn = Color.parseColor("#FBBF24")
+    private val cBad = Color.parseColor("#F87171")
+
+    private val fontMedium: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    private val fontLight: Typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
 
     private val match = ViewGroup.LayoutParams.MATCH_PARENT
     private val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+    private val checkedStates = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
 
     private val reqMedia = 10
     private val reqDelete = 11
-    private val bigFileBytes = 50L * 1024 * 1024
 
+    private val ctx: Context get() = this@MainActivity
     private val prefs by lazy { getSharedPreferences("turbo", MODE_PRIVATE) }
     private val handler = Handler(Looper.getMainLooper())
 
     private lateinit var content: FrameLayout
-    private val tabs = mutableListOf<TextView>()
+    private val navIcons = mutableListOf<ImageView>()
+    private val navLabels = mutableListOf<TextView>()
     private var currentTab = 0
 
-    // Painel
-    private lateinit var ramText: TextView
-    private lateinit var ramBar: ProgressBar
-    private lateinit var storageText: TextView
-    private lateinit var storageBar: ProgressBar
-    private lateinit var batteryText: TextView
-    private lateinit var tempText: TextView
-    private lateinit var gameBtn: TextView
+    // ---------------- Painel ----------------
+    private lateinit var ringRam: RingView
+    private lateinit var ringStorage: RingView
+    private lateinit var ringBattery: RingView
+    private lateinit var ramDetail: TextView
+    private lateinit var storageDetail: TextView
+    private lateinit var batteryDetail: TextView
+    private lateinit var tempValue: TextView
+    private lateinit var tempPill: TextView
+    private lateinit var tempHint: TextView
+    private lateinit var gameSwitch: Switch
+    private lateinit var gameStatus: TextView
 
-    // Jogos
-    private var showAll = false
+    // ---------------- Jogos ----------------
+    private var showAllApps = false
+    private var appsCache: List<AppItem> = emptyList()
+    private var query = ""
+    private lateinit var gridBox: LinearLayout
+    private lateinit var gamesSub: TextView
 
-    // Limpeza
-    private lateinit var cleanList: LinearLayout
-    private lateinit var deleteBtn: TextView
-    private val bigFiles = mutableListOf<BigFile>()
+    // ---------------- Limpeza ----------------
+    private var cleanMode = 0
+    private var thresholdIdx = 1
+    private val thresholds = listOf(25L, 50L, 100L, 500L)
+    private val files = mutableListOf<MediaFile>()
     private val selected = mutableSetOf<Uri>()
     private var scanned = false
+    private var scanning = false
     private var askedMedia = false
+    @Volatile private var thumbGen = 0
+    private lateinit var resultBox: LinearLayout
+    private lateinit var deleteBtn: TextView
+
+    // ---------------- Ferramentas ----------------
+    private val pingServers = listOf(
+        Triple("Cloudflare", "1.1.1.1", 443),
+        Triple("Google", "8.8.8.8", 443),
+        Triple("AWS São Paulo", "dynamodb.sa-east-1.amazonaws.com", 443)
+    )
+    private var pingServer = 0
+    private var pingRunning = false
+    private var lastSamples: List<Long?> = emptyList()
+    private lateinit var pingValue: TextView
+    private lateinit var pingQuality: TextView
+    private lateinit var pingMin: TextView
+    private lateinit var pingJitter: TextView
+    private lateinit var pingLoss: TextView
+    private lateinit var pingBtn: TextView
 
     private val refresher = object : Runnable {
         override fun run() {
@@ -105,32 +172,41 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val root = LinearLayout(this).apply {
+        val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(bgColor)
+            setBackgroundColor(cBg)
         }
-        root.addView(label("⚡ GAME TURBO", 24f, accent, true).apply {
-            setPadding(dp(20), dp(18), dp(20), dp(10))
-            letterSpacing = 0.08f
-        })
+        content = FrameLayout(ctx)
+        root.addView(content, lp(match, 0, 1f))
+        root.addView(View(ctx).apply { setBackgroundColor(cBorder) }, lp(match, 1))
 
-        content = FrameLayout(this)
-        root.addView(content, LinearLayout.LayoutParams(match, 0, 1f))
-
-        val nav = LinearLayout(this).apply {
+        val nav = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(cardColor)
+            setPadding(dp(8), dp(6), dp(8), dp(6))
         }
-        listOf("Painel", "Jogos", "Limpeza").forEachIndexed { i, name ->
-            val t = label(name, 15f, muted, true).apply {
+        val defs = listOf(
+            "Painel" to R.drawable.ic_nav_dash,
+            "Jogos" to R.drawable.ic_nav_games,
+            "Limpeza" to R.drawable.ic_nav_clean,
+            "Ferramentas" to R.drawable.ic_nav_tools
+        )
+        defs.forEachIndexed { i, (name, icon) ->
+            val item = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setPadding(0, dp(16), 0, dp(16))
+                setPadding(0, dp(8), 0, dp(8))
+                background = ripple(12)
                 setOnClickListener { showTab(i) }
             }
-            tabs.add(t)
-            nav.addView(t, LinearLayout.LayoutParams(0, wrap, 1f))
+            val iv = ImageView(ctx).apply { setImageResource(icon) }
+            item.addView(iv, lp(dp(22), dp(22)))
+            val t = tv(name, 11f, cFaint, fontMedium).apply { setPadding(0, dp(4), 0, 0) }
+            item.addView(t)
+            navIcons.add(iv)
+            navLabels.add(t)
+            nav.addView(item, lp(0, wrap, 1f))
         }
-        root.addView(nav, LinearLayout.LayoutParams(match, wrap))
+        root.addView(nav, lp(match, wrap))
 
         setContentView(root)
         showTab(0)
@@ -149,14 +225,19 @@ class MainActivity : Activity() {
 
     private fun showTab(i: Int) {
         currentTab = i
-        tabs.forEachIndexed { j, t -> t.setTextColor(if (j == i) accent else muted) }
+        navIcons.forEachIndexed { j, iv ->
+            val c = if (j == i) cText else cFaint
+            iv.imageTintList = ColorStateList.valueOf(c)
+            navLabels[j].setTextColor(c)
+        }
         handler.removeCallbacks(refresher)
         content.removeAllViews()
         content.addView(
             when (i) {
                 0 -> buildDashboard()
                 1 -> buildGames()
-                else -> buildCleaner()
+                2 -> buildCleaner()
+                else -> buildTools()
             }
         )
         if (i == 0) startRefresh()
@@ -172,138 +253,296 @@ class MainActivity : Activity() {
     // =====================================================================
 
     private fun buildDashboard(): View {
-        val (scroll, col) = page()
+        val (scroll, col, _) = page("Painel", deviceName())
 
+        val rings = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+        ringRam = RingView(ctx)
+        ringStorage = RingView(ctx)
+        ringBattery = RingView(ctx)
+        ramDetail = tv("", 11f, cFaint)
+        storageDetail = tv("", 11f, cFaint)
+        batteryDetail = tv("", 11f, cFaint)
+        rings.addView(ringColumn(ringRam, "Memória", ramDetail), lp(0, wrap, 1f))
+        rings.addView(ringColumn(ringStorage, "Armazenamento", storageDetail), lp(0, wrap, 1f))
+        rings.addView(ringColumn(ringBattery, "Bateria", batteryDetail), lp(0, wrap, 1f))
         col.addView(card().apply {
-            addView(label("Memória RAM", 13f, muted))
-            ramText = label("…", 18f, textColor, true)
-            addView(ramText)
-            ramBar = bar()
-            addView(ramBar)
+            setPadding(dp(8), dp(22), dp(8), dp(20))
+            addView(rings)
         })
 
+        // Modo Jogo
+        col.addView(section("Modo Jogo"))
         col.addView(card().apply {
-            addView(label("Armazenamento", 13f, muted))
-            storageText = label("…", 18f, textColor, true)
-            addView(storageText)
-            storageBar = bar()
-            addView(storageBar)
+            val top = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val texts = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+            texts.addView(tv("Modo Jogo", 17f, cText, fontMedium))
+            gameStatus = tv("", 13f, cMuted).apply { setPadding(0, dp(2), 0, 0) }
+            texts.addView(gameStatus)
+            top.addView(texts, lp(0, wrap, 1f))
+            gameSwitch = styledSwitch()
+            top.addView(gameSwitch)
+            addView(top)
+            addView(divider())
+            addView(
+                switchRow(
+                    "Ativar ao abrir um jogo",
+                    "Liga sozinho quando você joga pelo Game Turbo",
+                    prefs.getBoolean("autoMode", true)
+                ) { v -> prefs.edit().putBoolean("autoMode", v).apply() }
+            )
+            addView(divider())
+            addView(
+                switchRow(
+                    "Bloquear chamadas",
+                    "Silencia tudo, menos alarmes. O som do jogo continua.",
+                    prefs.getBoolean("strict", false)
+                ) { v ->
+                    prefs.edit().putBoolean("strict", v).apply()
+                    if (isGameOn()) {
+                        try {
+                            nm().setInterruptionFilter(gameFilter())
+                        } catch (e: Exception) {
+                            // permissão revogada
+                        }
+                    }
+                }
+            )
         })
 
+        // Temperatura
+        col.addView(section("Temperatura"))
         col.addView(card().apply {
-            addView(label("Bateria e temperatura", 13f, muted))
-            batteryText = label("…", 18f, textColor, true)
-            addView(batteryText)
-            tempText = label("", 14f, muted).apply { setPadding(0, dp(6), 0, 0) }
-            addView(tempText)
+            val top = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            tempValue = tv("—", 34f, cText, fontLight)
+            top.addView(tempValue, lp(0, wrap, 1f))
+            tempPill = pill("", cGood)
+            top.addView(tempPill)
+            addView(top)
+            tempHint = tv("", 13f, cMuted).apply { setPadding(0, dp(6), 0, 0) }
+            addView(tempHint)
         })
 
-        gameBtn = button("", accent) { setGameMode(!prefs.getBoolean("gameMode", false), true) }
-        col.addView(gameBtn)
+        // Dispositivo
+        col.addView(section("Dispositivo"))
+        col.addView(card().apply {
+            infoRows().forEachIndexed { i, (k, v) ->
+                if (i > 0) addView(divider())
+                addView(infoRow(k, v))
+            }
+            val tip = displayTip()
+            if (tip != null) {
+                addView(divider())
+                addView(settingRow(tip, "Toque para ajustar a taxa de atualização") {
+                    openIntents(Intent(Settings.ACTION_DISPLAY_SETTINGS))
+                })
+            }
+        })
 
-        col.addView(
-            label(
-                "O Modo Jogo liga o Não Perturbe para nenhuma notificação atrapalhar a partida " +
-                    "(chamadas de favoritos continuam passando). Na aba Jogos, tocar num jogo " +
-                    "já abre ele com o modo ligado.",
-                13f, muted
-            ).apply { setPadding(dp(4), dp(12), dp(4), 0) }
-        )
-
-        updateGameModeButton()
+        refreshGameUi()
         updateStats()
         return scroll
     }
 
-    private fun updateStats() {
-        if (currentTab != 0 || !::ramText.isInitialized) return
+    private fun ringColumn(ring: RingView, title: String, detail: TextView): View {
+        val c = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        ring.trackColor = cTrack
+        c.addView(ring, lp(dp(78), dp(78)))
+        c.addView(tv(title, 12f, cMuted, fontMedium).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(12), 0, 0)
+        })
+        detail.gravity = Gravity.CENTER
+        detail.setPadding(0, dp(2), 0, 0)
+        c.addView(detail)
+        return c
+    }
 
-        // RAM
+    private fun updateStats() {
+        if (currentTab != 0 || !::ringRam.isInitialized) return
+
         val am = getSystemService(ActivityManager::class.java)
         val mi = ActivityManager.MemoryInfo()
         am.getMemoryInfo(mi)
         val ramUsed = mi.totalMem - mi.availMem
         val ramPct = if (mi.totalMem > 0) (ramUsed * 100 / mi.totalMem).toInt() else 0
-        ramText.text = "${fmt(ramUsed)} de ${fmt(mi.totalMem)} em uso"
-        ramBar.progress = ramPct
-        ramBar.progressTintList = ColorStateList.valueOf(if (ramPct >= 85) warnColor else accent)
+        ringRam.set(ramPct / 100f, "$ramPct%", if (ramPct >= 85) cWarn else cAccent)
+        ramDetail.text = "${fmt(ramUsed)} / ${fmt(mi.totalMem)}"
 
-        // Armazenamento
         val st = StatFs(Environment.getDataDirectory().path)
         val used = st.totalBytes - st.availableBytes
         val stPct = if (st.totalBytes > 0) (used * 100 / st.totalBytes).toInt() else 0
-        storageText.text = "${fmt(st.availableBytes)} livres de ${fmt(st.totalBytes)}"
-        storageBar.progress = stPct
-        storageBar.progressTintList = ColorStateList.valueOf(if (stPct >= 90) hotColor else accent)
+        ringStorage.set(stPct / 100f, "$stPct%", if (stPct >= 90) cBad else cAccent)
+        storageDetail.text = "${fmt(st.availableBytes)} livres"
 
-        // Bateria
-        val b = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return
-        val level = b.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
-        val scale = b.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
-        val pct = if (level >= 0 && scale > 0) level * 100 / scale else 0
-        val temp = b.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10f
-        val charging = b.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
-        batteryText.text = "$pct%  •  ${String.format("%.1f", temp)} °C" + (if (charging) "  •  carregando" else "")
+        val b = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        if (b != null) {
+            val level = b.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+            val scale = b.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+            val pct = if (level >= 0 && scale > 0) level * 100 / scale else 0
+            val charging = b.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+            ringBattery.set(pct / 100f, "$pct%", if (pct <= 15) cBad else cGood)
+            batteryDetail.text = if (charging) "Carregando" else "Na bateria"
 
-        val (msg, color) = when {
-            temp >= 42f -> "Quente! Deixe o celular esfriar antes de jogar — o sistema já está reduzindo o desempenho." to hotColor
-            temp >= 38f -> "Morno: o desempenho pode cair. Tire a capinha e evite jogar carregando." to warnColor
-            else -> "Temperatura boa para jogar." to okColor
+            val temp = b.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10f
+            tempValue.text = String.format("%.1f °C", temp)
+
+            val thermal = try {
+                getSystemService(PowerManager::class.java).currentThermalStatus
+            } catch (e: Exception) {
+                0
+            }
+            val tempLevel = when {
+                temp >= 42f -> 2
+                temp >= 38f -> 1
+                else -> 0
+            }
+            val thermalLevel = when {
+                thermal >= PowerManager.THERMAL_STATUS_MODERATE -> 2
+                thermal >= PowerManager.THERMAL_STATUS_LIGHT -> 1
+                else -> 0
+            }
+            when (max(tempLevel, thermalLevel)) {
+                0 -> {
+                    updatePill(tempPill, "Normal", cGood)
+                    tempHint.text = "Temperatura ideal para jogar."
+                }
+                1 -> {
+                    updatePill(tempPill, "Morno", cWarn)
+                    tempHint.text = "Tire a capinha e evite jogar carregando para não perder desempenho."
+                }
+                else -> {
+                    updatePill(tempPill, "Quente", cBad)
+                    tempHint.text = "O sistema já está reduzindo o desempenho. Deixe esfriar um pouco."
+                }
+            }
         }
-        tempText.text = msg
-        tempText.setTextColor(color)
+        refreshGameUi()
     }
 
-    // ---------- Modo Jogo (Não Perturbe) ----------
+    private fun deviceName(): String {
+        val maker = Build.MANUFACTURER.replaceFirstChar { it.uppercase() }
+        return if (Build.MODEL.startsWith(Build.MANUFACTURER, ignoreCase = true)) Build.MODEL else "$maker ${Build.MODEL}"
+    }
+
+    private fun socName(): String {
+        if (Build.VERSION.SDK_INT >= 31) {
+            val model = Build.SOC_MODEL
+            val maker = Build.SOC_MANUFACTURER
+            if (model.isNotBlank() && !model.equals("unknown", true)) {
+                return if (maker.isNotBlank() && !maker.equals("unknown", true)) "$maker $model" else model
+            }
+        }
+        return Build.HARDWARE
+    }
+
+    private fun infoRows(): List<Pair<String, String>> {
+        val am = getSystemService(ActivityManager::class.java)
+        val mi = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(mi)
+        val rows = mutableListOf(
+            "Processador" to socName(),
+            "Núcleos" to "${Runtime.getRuntime().availableProcessors()}",
+            "Android" to "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
+            "Memória RAM" to fmt(mi.totalMem)
+        )
+        try {
+            val d = display
+            if (d != null) {
+                val m = d.mode
+                rows.add(
+                    "Tela" to "${max(m.physicalWidth, m.physicalHeight)}×${min(m.physicalWidth, m.physicalHeight)} · ${d.refreshRate.roundToInt()} Hz"
+                )
+            }
+        } catch (e: Exception) {
+            // sem informação de tela
+        }
+        return rows
+    }
+
+    private fun displayTip(): String? {
+        return try {
+            val d = display ?: return null
+            val maxHz = d.supportedModes.maxOf { it.refreshRate }
+            if (maxHz > d.refreshRate + 1f) "Sua tela vai até ${maxHz.roundToInt()} Hz" else null
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    // ---------------- Modo Jogo ----------------
 
     private fun nm(): NotificationManager = getSystemService(NotificationManager::class.java)
+
+    private fun isGameOn() = prefs.getBoolean("gameMode", false)
+
+    private fun gameFilter() =
+        if (prefs.getBoolean("strict", false)) NotificationManager.INTERRUPTION_FILTER_ALARMS
+        else NotificationManager.INTERRUPTION_FILTER_PRIORITY
 
     private fun setGameMode(on: Boolean, askPermission: Boolean): Boolean {
         val nm = nm()
         if (!nm.isNotificationPolicyAccessGranted) {
             if (askPermission) {
-                toast("Ative o Game Turbo na lista de acesso ao Não Perturbe e volte aqui.")
-                try {
-                    startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
-                } catch (e: Exception) {
-                    toast("Não consegui abrir as configurações.")
-                }
+                toast("Ative o Game Turbo na lista do Não Perturbe e volte aqui.")
+                openIntents(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
             }
             return false
         }
-        if (on) {
-            if (!prefs.getBoolean("gameMode", false)) {
-                prefs.edit().putInt("prevFilter", nm.currentInterruptionFilter).apply()
+        try {
+            if (on) {
+                if (!isGameOn()) {
+                    prefs.edit()
+                        .putInt("prevFilter", nm.currentInterruptionFilter)
+                        .putLong("gameStart", System.currentTimeMillis())
+                        .apply()
+                }
+                nm.setInterruptionFilter(gameFilter())
+            } else {
+                val prev = prefs.getInt("prevFilter", NotificationManager.INTERRUPTION_FILTER_ALL)
+                nm.setInterruptionFilter(if (prev in 1..4) prev else NotificationManager.INTERRUPTION_FILTER_ALL)
             }
-            nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY)
-        } else {
-            var prev = prefs.getInt("prevFilter", NotificationManager.INTERRUPTION_FILTER_ALL)
-            if (prev !in 1..4 || prev == NotificationManager.INTERRUPTION_FILTER_PRIORITY) {
-                prev = NotificationManager.INTERRUPTION_FILTER_ALL
-            }
-            nm.setInterruptionFilter(prev)
+        } catch (e: Exception) {
+            toast("Não foi possível alterar o Não Perturbe.")
+            return false
         }
         prefs.edit().putBoolean("gameMode", on).apply()
-        updateGameModeButton()
+        refreshGameUi()
         return true
     }
 
-    /** Se o usuário desligou o Não Perturbe por fora, o botão acompanha. */
     private fun syncGameModeState() {
-        if (prefs.getBoolean("gameMode", false) &&
-            nm().currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL
-        ) {
+        if (isGameOn() && nm().currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL) {
             prefs.edit().putBoolean("gameMode", false).apply()
         }
-        updateGameModeButton()
+        refreshGameUi()
     }
 
-    private fun updateGameModeButton() {
-        if (!::gameBtn.isInitialized) return
-        val on = prefs.getBoolean("gameMode", false)
-        gameBtn.text = if (on) "🎮 MODO JOGO LIGADO  •  tocar para desligar" else "🎮 ATIVAR MODO JOGO"
-        gameBtn.background = rounded(if (on) accent2 else accent, 14)
-        gameBtn.setTextColor(if (on) Color.WHITE else Color.BLACK)
+    private fun refreshGameUi() {
+        if (!::gameSwitch.isInitialized) return
+        val on = isGameOn()
+        gameSwitch.setOnCheckedChangeListener(null)
+        gameSwitch.isChecked = on
+        gameSwitch.setOnCheckedChangeListener { _, checked ->
+            if (!setGameMode(checked, true)) refreshGameUi()
+        }
+        gameStatus.text = when {
+            on -> {
+                val mins = (System.currentTimeMillis() - prefs.getLong("gameStart", System.currentTimeMillis())) / 60000
+                if (mins < 1) "Ativo agora" else "Ativo há $mins min"
+            }
+            !nm().isNotificationPolicyAccessGranted -> "Toque para liberar a permissão"
+            else -> "Desligado"
+        }
+        gameStatus.setTextColor(if (on) cAccent else cMuted)
     }
 
     // =====================================================================
@@ -311,27 +550,51 @@ class MainActivity : Activity() {
     // =====================================================================
 
     private fun buildGames(): View {
-        val (scroll, col) = page()
-        col.addView(
-            label("Toque num jogo para abrir com o Modo Jogo. Segure para marcar ou desmarcar como jogo.", 13f, muted)
-                .apply { setPadding(dp(4), 0, dp(4), dp(10)) }
-        )
-        col.addView(
-            label(if (showAll) "◀ Ver só os jogos" else "Mostrar todos os apps ▶", 14f, accent, true).apply {
-                setPadding(dp(4), dp(4), dp(4), dp(14))
-                setOnClickListener {
-                    showAll = !showAll
-                    showTab(1)
-                }
-            }
-        )
-        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        col.addView(list)
-        list.addView(label("Carregando…", 14f, muted))
+        val (scroll, col, sub) = page("Jogos", "Carregando…")
+        gamesSub = sub
 
+        val search = EditText(ctx).apply {
+            hint = "Buscar"
+            setHintTextColor(cFaint)
+            setTextColor(cText)
+            textSize = 15f
+            setSingleLine(true)
+            background = surface(12, cSurface, cBorder)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            setText(query)
+        }
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                query = s?.toString() ?: ""
+                renderGrid()
+            }
+        })
+        col.addView(search, lp(match, wrap))
+        col.addView(space(12))
+        col.addView(segmented(listOf("Jogos", "Todos os apps"), if (showAllApps) 1 else 0) { i ->
+            showAllApps = i == 1
+            renderGrid()
+        })
+
+        gridBox = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(16), 0, 0)
+        }
+        col.addView(gridBox)
+        col.addView(tv("Toque para jogar  ·  Segure para mais opções", 12f, cFaint).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(20), 0, 0)
+        }, lp(match, wrap))
+
+        renderGrid()
         Thread {
             val apps = loadApps()
-            runOnUiThread { if (currentTab == 1) fillGames(list, apps) }
+            runOnUiThread {
+                appsCache = apps
+                if (currentTab == 1) renderGrid()
+            }
         }.start()
         return scroll
     }
@@ -346,57 +609,102 @@ class MainActivity : Activity() {
         return pm.queryIntentActivities(intent, 0)
             .filter { it.activityInfo.packageName != packageName }
             .distinctBy { it.activityInfo.packageName }
-            .mapNotNull { ri ->
+            .map { ri ->
                 val ai = ri.activityInfo.applicationInfo
                 val pkg = ai.packageName
                 val auto = ai.category == ApplicationInfo.CATEGORY_GAME ||
                     (ai.flags and ApplicationInfo.FLAG_IS_GAME) != 0
-                val isGame = (auto && pkg !in notGames) || pkg in favs
-                if (!showAll && !isGame) {
-                    null
-                } else {
-                    AppItem(ri.loadLabel(pm).toString(), pkg, ri.loadIcon(pm), isGame)
-                }
+                AppItem(
+                    ri.loadLabel(pm).toString(),
+                    pkg,
+                    ri.loadIcon(pm),
+                    (auto && pkg !in notGames) || pkg in favs,
+                    prefs.getLong("last_$pkg", 0L)
+                )
             }
-            .sortedWith(compareByDescending<AppItem> { it.isGame }.thenBy { it.label.lowercase() })
     }
 
-    private fun fillGames(list: LinearLayout, apps: List<AppItem>) {
-        list.removeAllViews()
-        if (apps.isEmpty()) {
-            list.addView(
-                label(
-                    "Nenhum jogo encontrado. Toque em \"Mostrar todos os apps\" e segure um app para marcar como jogo.",
-                    14f, muted
+    private fun renderGrid() {
+        if (!::gridBox.isInitialized) return
+        gridBox.removeAllViews()
+
+        if (appsCache.isEmpty()) {
+            gamesSub.text = "Carregando…"
+            return
+        }
+        val gamesCount = appsCache.count { it.isGame }
+        gamesSub.text = if (gamesCount == 1) "1 jogo instalado" else "$gamesCount jogos instalados"
+
+        var items = if (showAllApps) appsCache else appsCache.filter { it.isGame }
+        val q = query.trim()
+        if (q.isNotEmpty()) items = items.filter { it.label.contains(q, ignoreCase = true) }
+        items = items.sortedWith(
+            compareByDescending<AppItem> { it.isGame }
+                .thenByDescending { it.lastPlayed }
+                .thenBy { it.label.lowercase() }
+        )
+
+        if (items.isEmpty()) {
+            gridBox.addView(
+                emptyState(
+                    if (q.isNotEmpty()) "Nada encontrado" else "Nenhum jogo detectado",
+                    if (q.isNotEmpty()) "Tente outro nome." else "Abra \"Todos os apps\" e segure um app para marcar como jogo."
                 )
             )
             return
         }
-        for (app in apps) {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = rounded(cardColor, 14)
-                setPadding(dp(12), dp(10), dp(14), dp(10))
-                layoutParams = LinearLayout.LayoutParams(match, wrap).apply { bottomMargin = dp(8) }
-            }
-            row.addView(ImageView(this).apply { setImageDrawable(app.icon) }, LinearLayout.LayoutParams(dp(44), dp(44)))
-            row.addView(
-                label(app.label, 16f, textColor, true).apply {
-                    setPadding(dp(14), 0, dp(8), 0)
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                },
-                LinearLayout.LayoutParams(0, wrap, 1f)
-            )
-            if (app.isGame) row.addView(label("JOGO", 11f, accent, true))
-            row.setOnClickListener { launchGame(app) }
-            row.setOnLongClickListener {
-                toggleGame(app)
+
+        val cols = 4
+        items.chunked(cols).forEach { rowItems ->
+            val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+            rowItems.forEach { app -> row.addView(appCell(app), lp(0, wrap, 1f)) }
+            repeat(cols - rowItems.size) { row.addView(View(ctx), lp(0, 1, 1f)) }
+            gridBox.addView(row)
+        }
+    }
+
+    private fun appCell(app: AppItem): View {
+        val cell = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(4), dp(10), dp(4), dp(10))
+            background = ripple(14)
+            setOnClickListener { launchGame(app, prefs.getBoolean("autoMode", true)) }
+            setOnLongClickListener {
+                gameOptions(app)
                 true
             }
-            list.addView(row)
         }
+        cell.addView(ImageView(ctx).apply { setImageDrawable(app.icon) }, lp(dp(54), dp(54)))
+        cell.addView(tv(app.label, 12f, if (app.isGame || !showAllApps) cText else cMuted).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, 0)
+        }, lp(match, wrap))
+        return cell
+    }
+
+    private fun gameOptions(app: AppItem) {
+        val opts = arrayOf(
+            "Jogar com Modo Jogo",
+            "Jogar sem Modo Jogo",
+            "Informações do app (limpar cache)",
+            if (app.isGame) "Remover dos jogos" else "Marcar como jogo"
+        )
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(app.label)
+            .setItems(opts) { _, which ->
+                when (which) {
+                    0 -> launchGame(app, true)
+                    1 -> launchGame(app, false)
+                    2 -> openIntents(
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${app.pkg}"))
+                    )
+                    else -> toggleGame(app)
+                }
+            }
+            .show()
     }
 
     private fun toggleGame(app: AppItem) {
@@ -405,26 +713,29 @@ class MainActivity : Activity() {
         if (app.isGame) {
             favs.remove(app.pkg)
             notGames.add(app.pkg)
-            toast("${app.label} saiu da lista de jogos")
+            toast("${app.label} saiu dos jogos")
         } else {
             favs.add(app.pkg)
             notGames.remove(app.pkg)
-            toast("${app.label} agora é um jogo ⚡")
+            toast("${app.label} agora está nos jogos")
         }
         prefs.edit().putStringSet("favs", favs).putStringSet("notGames", notGames).apply()
-        showTab(1)
+        appsCache = appsCache.map { if (it.pkg == app.pkg) it.copy(isGame = !app.isGame) else it }
+        renderGrid()
     }
 
-    private fun launchGame(app: AppItem) {
+    private fun launchGame(app: AppItem, withMode: Boolean) {
         val intent = packageManager.getLaunchIntentForPackage(app.pkg)
         if (intent == null) {
             toast("Não foi possível abrir ${app.label}.")
             return
         }
-        if (setGameMode(true, false)) {
-            toast("Modo Jogo ligado ⚡ Bom jogo!")
-        } else {
-            toast("Dica: libere o Não Perturbe no Painel para silenciar as notificações.")
+        val now = System.currentTimeMillis()
+        prefs.edit().putLong("last_${app.pkg}", now).apply()
+        appsCache = appsCache.map { if (it.pkg == app.pkg) it.copy(lastPlayed = now) else it }
+        if (withMode) {
+            if (setGameMode(true, false)) toast("Modo Jogo ativado")
+            else toast("Libere o Não Perturbe no Painel para silenciar notificações.")
         }
         startActivity(intent)
     }
@@ -434,59 +745,63 @@ class MainActivity : Activity() {
     // =====================================================================
 
     private fun buildCleaner(): View {
-        val (scroll, col) = page()
+        val (scroll, col, _) = page("Limpeza", "Encontre o que está ocupando espaço")
 
         col.addView(card().apply {
-            addView(label("Limpeza do sistema", 18f, textColor, true))
-            addView(
-                label(
-                    "Abre a limpeza do próprio Android, que apaga cache dos apps, arquivos " +
-                        "temporários e downloads antigos. Só o sistema tem permissão pra isso.",
-                    13f, muted
-                ).apply { setPadding(0, dp(6), 0, 0) }
-            )
-            addView(button("Liberar espaço", accent) { openSystemCleaner() })
+            setPadding(dp(16), dp(10), dp(12), dp(10))
+            addView(settingRow("Limpeza do sistema", "Cache dos apps, temporários e downloads antigos") {
+                openSystemCleaner()
+            })
         })
 
-        col.addView(card().apply {
-            addView(label("Arquivos grandes", 18f, textColor, true))
-            addView(
-                label("Fotos, vídeos e áudios com mais de 50 MB. Você escolhe o que apagar.", 13f, muted)
-                    .apply { setPadding(0, dp(6), 0, 0) }
-            )
-            addView(button("Procurar arquivos grandes", accent) { startScan() })
+        col.addView(section("Procurar"))
+        col.addView(segmented(listOf("Grandes", "Prints", "WhatsApp", "Duplicados"), cleanMode) { i ->
+            if (i != cleanMode) {
+                cleanMode = i
+                resetResults()
+                showTab(2)
+            }
         })
-
-        deleteBtn = button("", accent2) { deleteSelected() }.apply {
-            setTextColor(Color.WHITE)
-            visibility = View.GONE
+        if (cleanMode == 0) {
+            col.addView(space(10))
+            col.addView(segmented(thresholds.map { "> $it MB" }, thresholdIdx) { i ->
+                if (i != thresholdIdx) {
+                    thresholdIdx = i
+                    resetResults()
+                    showTab(2)
+                }
+            })
         }
-        col.addView(deleteBtn)
+        col.addView(tv(modeDescription(), 13f, cMuted).apply { setPadding(dp(2), dp(14), dp(2), 0) })
+        col.addView(primaryButton(if (scanned) "Analisar novamente" else "Analisar") { startScan() })
 
-        cleanList = LinearLayout(this).apply {
+        resultBox = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(12), 0, 0)
+            setPadding(0, dp(24), 0, 0)
         }
-        col.addView(cleanList)
-
-        renderBigFiles()
+        col.addView(resultBox)
+        renderResults()
         return scroll
     }
 
+    private fun modeDescription(): String = when (cleanMode) {
+        0 -> "Fotos, vídeos e áudios maiores que ${thresholds[thresholdIdx]} MB."
+        1 -> "Capturas e gravações de tela acumuladas."
+        2 -> "Fotos, vídeos e áudios recebidos no WhatsApp."
+        else -> "Arquivos com exatamente o mesmo tamanho. O mais antigo de cada grupo fica marcado como original."
+    }
+
+    private fun resetResults() {
+        files.clear()
+        selected.clear()
+        scanned = false
+    }
+
     private fun openSystemCleaner() {
-        val options = listOf(
+        openIntents(
             Intent(StorageManager.ACTION_MANAGE_STORAGE),
             Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)
         )
-        for (i in options) {
-            try {
-                startActivity(i)
-                return
-            } catch (e: Exception) {
-                // tenta a próxima opção
-            }
-        }
-        toast("Seu celular não tem a tela de limpeza. Abra Configurações > Armazenamento.")
     }
 
     private fun mediaPermissions(): Array<String> =
@@ -501,6 +816,7 @@ class MainActivity : Activity() {
         }
 
     private fun startScan() {
+        if (scanning) return
         val missing = mediaPermissions().filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (missing.isNotEmpty() && !askedMedia) {
             askedMedia = true
@@ -514,7 +830,7 @@ class MainActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == reqMedia) {
             if (grantResults.none { it == PackageManager.PERMISSION_GRANTED }) {
-                toast("Sem permissão para ver seus arquivos, não dá pra procurar.")
+                toast("Sem permissão para ver seus arquivos, não dá pra analisar.")
                 askedMedia = false
                 return
             }
@@ -523,109 +839,231 @@ class MainActivity : Activity() {
     }
 
     private fun scan() {
-        cleanList.removeAllViews()
-        cleanList.addView(label("Procurando…", 14f, muted))
-        deleteBtn.visibility = View.GONE
+        scanning = true
+        selected.clear()
+        renderResults()
+        val mode = cleanMode
+        val minBytes = thresholds[thresholdIdx] * 1024 * 1024
 
         Thread {
-            val found = mutableListOf<BigFile>()
-            val collections = listOf(
-                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-            )
-            val projection = arrayOf(
-                BaseColumns._ID,
-                MediaStore.MediaColumns.DISPLAY_NAME,
-                MediaStore.MediaColumns.SIZE,
-                MediaStore.MediaColumns.RELATIVE_PATH
-            )
-            for (base in collections) {
-                try {
-                    contentResolver.query(
-                        base, projection,
-                        "${MediaStore.MediaColumns.SIZE} > ?", arrayOf(bigFileBytes.toString()),
-                        "${MediaStore.MediaColumns.SIZE} DESC"
-                    )?.use { c ->
-                        val iId = c.getColumnIndexOrThrow(BaseColumns._ID)
-                        val iName = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
-                        val iSize = c.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
-                        val iPath = c.getColumnIndexOrThrow(MediaStore.MediaColumns.RELATIVE_PATH)
-                        while (c.moveToNext()) {
-                            found.add(
-                                BigFile(
-                                    ContentUris.withAppendedId(base, c.getLong(iId)),
-                                    c.getString(iName) ?: "sem nome",
-                                    c.getLong(iSize),
-                                    c.getString(iPath) ?: ""
-                                )
-                            )
-                        }
-                    }
-                } catch (e: Exception) {
-                    // sem permissão para esse tipo de arquivo: segue para o próximo
-                }
+            val img = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            val vid = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            val aud = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            val all = listOf(img, vid, aud)
+            val size = MediaStore.MediaColumns.SIZE
+            val path = MediaStore.MediaColumns.RELATIVE_PATH
+
+            val result: List<MediaFile> = when (mode) {
+                0 -> queryMedia(all, "$size > ?", arrayOf(minBytes.toString()))
+                    .sortedByDescending { it.size }
+                1 -> queryMedia(
+                    listOf(img, vid),
+                    "$path LIKE ? OR $path LIKE ? OR $path LIKE ?",
+                    arrayOf("%Screenshot%", "%Screenrecord%", "%Screen record%")
+                ).sortedByDescending { it.size }
+                2 -> queryMedia(all, "$path LIKE ?", arrayOf("%WhatsApp%"))
+                    .sortedByDescending { it.size }
+                else -> findDuplicates(queryMedia(all, "$size > ?", arrayOf((100 * 1024).toString())))
             }
-            found.sortByDescending { it.size }
+
             runOnUiThread {
-                bigFiles.clear()
-                bigFiles.addAll(found.take(200))
-                selected.clear()
+                scanning = false
+                if (mode != cleanMode) return@runOnUiThread
+                files.clear()
+                files.addAll(result.take(400))
                 scanned = true
-                if (currentTab == 2) renderBigFiles()
+                if (currentTab == 2) showTab(2)
             }
         }.start()
     }
 
-    private fun renderBigFiles() {
-        cleanList.removeAllViews()
-        if (!scanned) return
-        if (bigFiles.isEmpty()) {
-            cleanList.addView(label("Nenhum arquivo acima de 50 MB encontrado. 👍", 14f, okColor))
-            updateDeleteBtn()
+    private fun queryMedia(collections: List<Uri>, selection: String, args: Array<String>): List<MediaFile> {
+        val out = mutableListOf<MediaFile>()
+        val projection = arrayOf(
+            BaseColumns._ID,
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.SIZE,
+            MediaStore.MediaColumns.RELATIVE_PATH,
+            MediaStore.MediaColumns.DATE_ADDED
+        )
+        for (base in collections) {
+            try {
+                contentResolver.query(base, projection, selection, args, null)?.use { c ->
+                    val iId = c.getColumnIndexOrThrow(BaseColumns._ID)
+                    val iName = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+                    val iSize = c.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
+                    val iPath = c.getColumnIndexOrThrow(MediaStore.MediaColumns.RELATIVE_PATH)
+                    val iDate = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_ADDED)
+                    while (c.moveToNext()) {
+                        out.add(
+                            MediaFile(
+                                ContentUris.withAppendedId(base, c.getLong(iId)),
+                                c.getString(iName) ?: "sem nome",
+                                c.getLong(iSize),
+                                c.getString(iPath) ?: "",
+                                c.getLong(iDate)
+                            )
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                // sem permissão para esse tipo: segue para o próximo
+            }
+        }
+        return out
+    }
+
+    private fun findDuplicates(all: List<MediaFile>): List<MediaFile> {
+        val out = mutableListOf<MediaFile>()
+        var g = 0
+        all.groupBy { it.size }
+            .values
+            .filter { it.size > 1 }
+            .sortedByDescending { it.first().size * (it.size - 1) }
+            .forEach { grp ->
+                grp.sortedBy { it.date }.forEachIndexed { i, f ->
+                    out.add(f.copy(group = g, original = i == 0))
+                }
+                g++
+            }
+        return out
+    }
+
+    private fun renderResults() {
+        if (!::resultBox.isInitialized) return
+        thumbGen++
+        resultBox.removeAllViews()
+
+        if (scanning) {
+            resultBox.addView(tv("Analisando…", 14f, cMuted).apply { gravity = Gravity.CENTER }, lp(match, wrap))
             return
         }
-        cleanList.addView(
-            label("${bigFiles.size} arquivos  •  ${fmt(bigFiles.sumOf { it.size })} no total", 13f, muted)
-                .apply { setPadding(dp(4), 0, 0, dp(8)) }
-        )
-        for (f in bigFiles) {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = rounded(cardColor, 14)
-                setPadding(dp(6), dp(8), dp(14), dp(8))
-                layoutParams = LinearLayout.LayoutParams(match, wrap).apply { bottomMargin = dp(8) }
-            }
-            val cb = CheckBox(this).apply {
-                isChecked = f.uri in selected
-                buttonTintList = ColorStateList.valueOf(accent)
-                setOnCheckedChangeListener { _, checked ->
-                    if (checked) selected.add(f.uri) else selected.remove(f.uri)
-                    updateDeleteBtn()
-                }
-            }
-            row.addView(cb)
-            val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            info.addView(label(f.name, 15f, textColor, true).apply {
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.MIDDLE
-            })
-            info.addView(label("${fmt(f.size)}  •  ${f.folder}", 12f, muted).apply {
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-            })
-            row.addView(info, LinearLayout.LayoutParams(0, wrap, 1f))
-            row.setOnClickListener { cb.toggle() }
-            cleanList.addView(row)
+        if (!scanned) return
+        if (files.isEmpty()) {
+            resultBox.addView(emptyState("Tudo limpo por aqui", "Nada encontrado nesta categoria."))
+            return
         }
+
+        val dup = cleanMode == 3
+        val freeable = if (dup) files.filter { !it.original }.sumOf { it.size } else files.sumOf { it.size }
+
+        val head = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val texts = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        texts.addView(tv(fmt(freeable), 24f, cText, fontMedium))
+        texts.addView(tv(if (dup) "em cópias que podem ser apagadas" else "em ${files.size} arquivos", 12f, cMuted))
+        head.addView(texts, lp(0, wrap, 1f))
+        head.addView(tv(if (dup) "Selecionar cópias" else "Selecionar tudo", 13f, cAccent, fontMedium).apply {
+            setPadding(dp(10), dp(10), dp(2), dp(10))
+            setOnClickListener { selectAll() }
+        })
+        resultBox.addView(head)
+
+        deleteBtn = dangerButton("") { deleteSelected() }
+        resultBox.addView(deleteBtn)
         updateDeleteBtn()
+
+        val list = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(12), 0, 0)
+        }
+        resultBox.addView(list)
+
+        val thumbs = mutableListOf<Pair<ImageView, Uri>>()
+        val groupCounts = files.groupingBy { it.group }.eachCount()
+        var lastGroup = -2
+        for (f in files) {
+            if (dup && f.group != lastGroup) {
+                lastGroup = f.group
+                list.addView(
+                    tv("${groupCounts[f.group] ?: 0} arquivos iguais · ${fmt(f.size)} cada".uppercase(), 11f, cFaint, fontMedium)
+                        .apply {
+                            letterSpacing = 0.08f
+                            setPadding(dp(2), dp(16), 0, dp(6))
+                        }
+                )
+            }
+            list.addView(fileRow(f, thumbs))
+        }
+
+        val gen = thumbGen
+        val size = Size(dp(96), dp(96))
+        Thread {
+            for ((iv, uri) in thumbs) {
+                if (gen != thumbGen) return@Thread
+                val bmp = try {
+                    contentResolver.loadThumbnail(uri, size, null)
+                } catch (e: Exception) {
+                    null
+                }
+                if (bmp != null) runOnUiThread { if (gen == thumbGen) iv.setImageBitmap(bmp) }
+            }
+        }.start()
+    }
+
+    private fun fileRow(f: MediaFile, thumbs: MutableList<Pair<ImageView, Uri>>): View {
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), dp(8), 0, dp(8))
+            background = ripple(12)
+        }
+        val thumb = ImageView(ctx).apply {
+            background = surface(10, cSurface, cBorder)
+            clipToOutline = true
+            scaleType = ImageView.ScaleType.CENTER_CROP
+        }
+        row.addView(thumb, lp(dp(48), dp(48)))
+        thumbs.add(thumb to f.uri)
+
+        val texts = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), 0, dp(8), 0)
+        }
+        texts.addView(tv(f.name, 14f, cText).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.MIDDLE
+        })
+        val folder = f.folder.trimEnd('/')
+        val meta = if (f.original) "Original · ${fmt(f.size)}" else "${fmt(f.size)} · $folder"
+        texts.addView(tv(meta, 12f, if (f.original) cGood else cMuted).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, dp(2), 0, 0)
+        })
+        row.addView(texts, lp(0, wrap, 1f))
+
+        val cb = CheckBox(ctx).apply {
+            isChecked = f.uri in selected
+            buttonTintList = ColorStateList(checkedStates, intArrayOf(cAccent, cFaint))
+            setOnCheckedChangeListener { _, checked ->
+                if (checked) selected.add(f.uri) else selected.remove(f.uri)
+                updateDeleteBtn()
+            }
+        }
+        row.addView(cb)
+        row.setOnClickListener { cb.toggle() }
+        return row
+    }
+
+    private fun selectAll() {
+        val target = if (cleanMode == 3) files.filter { !it.original } else files
+        val uris = target.map { it.uri }.toSet()
+        if (uris.isNotEmpty() && selected.containsAll(uris)) selected.clear()
+        else {
+            selected.clear()
+            selected.addAll(uris)
+        }
+        renderResults()
     }
 
     private fun updateDeleteBtn() {
-        val total = bigFiles.filter { it.uri in selected }.sumOf { it.size }
+        if (!::deleteBtn.isInitialized) return
+        val total = files.filter { it.uri in selected }.sumOf { it.size }
         deleteBtn.visibility = if (selected.isEmpty()) View.GONE else View.VISIBLE
-        deleteBtn.text = "🗑 Apagar ${selected.size} selecionado(s)  •  ${fmt(total)}"
+        deleteBtn.text = "Apagar ${selected.size} ${if (selected.size == 1) "arquivo" else "arquivos"} · ${fmt(total)}"
     }
 
     private fun deleteSelected() {
@@ -642,12 +1080,176 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == reqDelete && resultCode == RESULT_OK) {
-            val freed = bigFiles.filter { it.uri in selected }.sumOf { it.size }
-            bigFiles.removeAll { it.uri in selected }
+            val freed = files.filter { it.uri in selected }.sumOf { it.size }
+            files.removeAll { it.uri in selected }
             selected.clear()
             toast("Pronto! ${fmt(freed)} liberados.")
-            if (currentTab == 2) renderBigFiles()
+            if (currentTab == 2) renderResults()
         }
+    }
+
+    // =====================================================================
+    // Ferramentas
+    // =====================================================================
+
+    private fun buildTools(): View {
+        val (scroll, col, _) = page("Ferramentas", "Teste sua conexão e ajuste o sistema")
+
+        col.addView(section("Teste de conexão"))
+        col.addView(card().apply {
+            addView(segmented(pingServers.map { it.first }, pingServer) { pingServer = it })
+
+            val center = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(0, dp(22), 0, dp(4))
+            }
+            val numRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+            pingValue = tv("—", 54f, cText, fontLight)
+            numRow.addView(pingValue)
+            numRow.addView(tv("ms", 16f, cMuted).apply { setPadding(dp(6), 0, 0, 0) })
+            center.addView(numRow)
+            pingQuality = pill("Não testado", cMuted)
+            center.addView(pingQuality, lp(wrap, wrap).apply { topMargin = dp(6) })
+            addView(center)
+
+            val stats = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(18), 0, dp(2))
+            }
+            pingMin = statColumn(stats, "Mínimo")
+            pingJitter = statColumn(stats, "Variação")
+            pingLoss = statColumn(stats, "Perda")
+            addView(stats)
+
+            pingBtn = primaryButton("Iniciar teste") { startPing() }
+            addView(pingBtn)
+        })
+        if (lastSamples.isNotEmpty()) showPing(lastSamples, !pingRunning)
+        if (pingRunning) {
+            pingBtn.text = "Testando…"
+            pingBtn.alpha = 0.5f
+        }
+
+        col.addView(section("Atalhos do sistema"))
+        val shortcuts = listOf(
+            Shortcut("Taxa de atualização", "Use 90 ou 120 Hz para mais fluidez") {
+                openIntents(Intent(Settings.ACTION_DISPLAY_SETTINGS))
+            },
+            Shortcut("Economia de bateria", "Desative antes de jogar: ela limita o processador") {
+                openIntents(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS))
+            },
+            Shortcut("Wi-Fi", "Redes de 5 GHz costumam ter ping menor") {
+                openIntents(Intent(Settings.Panel.ACTION_WIFI), Intent(Settings.ACTION_WIFI_SETTINGS))
+            },
+            Shortcut("Uso de dados", "Veja quais apps consomem sua internet") {
+                openIntents(Intent(Settings.ACTION_DATA_USAGE_SETTINGS), Intent(Settings.ACTION_WIRELESS_SETTINGS))
+            },
+            Shortcut("Otimização de bateria", "Evite que o app de voz feche durante a partida") {
+                openIntents(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            },
+            Shortcut("Acesso ao Não Perturbe", "Necessário para o Modo Jogo") {
+                openIntents(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+            },
+            Shortcut("Opções do desenvolvedor", "Para usuários avançados") {
+                openIntents(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS), Intent(Settings.ACTION_DEVICE_INFO_SETTINGS))
+            }
+        )
+        col.addView(card().apply {
+            setPadding(dp(16), dp(6), dp(12), dp(6))
+            shortcuts.forEachIndexed { i, s ->
+                if (i > 0) addView(divider(4))
+                addView(settingRow(s.title, s.subtitle, s.action))
+            }
+        })
+
+        col.addView(tv("Game Turbo ${appVersion()}", 12f, cFaint).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(28), 0, 0)
+        }, lp(match, wrap))
+        return scroll
+    }
+
+    private fun statColumn(parent: LinearLayout, title: String): TextView {
+        val c = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        val value = tv("—", 16f, cText, fontMedium)
+        c.addView(value)
+        c.addView(tv(title, 12f, cMuted).apply { setPadding(0, dp(2), 0, 0) })
+        parent.addView(c, lp(0, wrap, 1f))
+        return value
+    }
+
+    private fun startPing() {
+        if (pingRunning) return
+        pingRunning = true
+        pingBtn.text = "Testando…"
+        pingBtn.alpha = 0.5f
+        val host = pingServers[pingServer].second
+        val port = pingServers[pingServer].third
+
+        Thread {
+            val samples = mutableListOf<Long?>()
+            val addr = try {
+                InetAddress.getByName(host)
+            } catch (e: Exception) {
+                null
+            }
+            for (i in 0 until 10) {
+                val ms: Long? = if (addr == null) null else try {
+                    val t0 = System.nanoTime()
+                    Socket().use { it.connect(InetSocketAddress(addr, port), 2000) }
+                    (System.nanoTime() - t0) / 1_000_000
+                } catch (e: Exception) {
+                    null
+                }
+                samples.add(ms)
+                val snapshot = samples.toList()
+                runOnUiThread { showPing(snapshot, false) }
+                try {
+                    Thread.sleep(200)
+                } catch (e: InterruptedException) {
+                    break
+                }
+            }
+            val finalSamples = samples.toList()
+            runOnUiThread {
+                pingRunning = false
+                showPing(finalSamples, true)
+            }
+        }.start()
+    }
+
+    private fun showPing(samples: List<Long?>, done: Boolean) {
+        lastSamples = samples
+        if (!::pingValue.isInitialized || samples.isEmpty()) return
+        val ok = samples.filterNotNull()
+        val avg = if (ok.isEmpty()) null else ok.average().roundToInt()
+        pingValue.text = avg?.toString() ?: "—"
+        pingMin.text = ok.minOrNull()?.let { "$it ms" } ?: "—"
+        pingJitter.text = if (ok.size > 1) "${ok.zipWithNext { a, b -> abs(a - b) }.average().roundToInt()} ms" else "—"
+        pingLoss.text = "${(samples.size - ok.size) * 100 / samples.size}%"
+
+        when {
+            avg == null -> updatePill(pingQuality, "Sem conexão", cBad)
+            avg < 50 -> updatePill(pingQuality, "Excelente", cGood)
+            avg < 100 -> updatePill(pingQuality, "Bom", cGood)
+            avg < 150 -> updatePill(pingQuality, "Regular", cWarn)
+            else -> updatePill(pingQuality, "Ruim", cBad)
+        }
+        if (done) {
+            pingBtn.text = "Testar novamente"
+            pingBtn.alpha = 1f
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun appVersion(): String = try {
+        packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+    } catch (e: Exception) {
+        ""
     }
 
     // =====================================================================
@@ -658,58 +1260,224 @@ class MainActivity : Activity() {
 
     private fun fmt(bytes: Long): String = Formatter.formatShortFileSize(this, bytes)
 
-    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
 
-    private fun label(s: String, size: Float, color: Int, bold: Boolean = false): TextView =
-        TextView(this).apply {
+    private fun lp(w: Int, h: Int, weight: Float = 0f) = LinearLayout.LayoutParams(w, h, weight)
+
+    private fun alpha(c: Int, a: Int) = Color.argb(a, Color.red(c), Color.green(c), Color.blue(c))
+
+    private fun openIntents(vararg intents: Intent) {
+        for (i in intents) {
+            try {
+                startActivity(i)
+                return
+            } catch (e: Exception) {
+                // tenta a próxima
+            }
+        }
+        toast("Essa opção não existe no seu celular.")
+    }
+
+    private fun tv(s: String, size: Float, color: Int, font: Typeface = Typeface.DEFAULT): TextView =
+        TextView(ctx).apply {
             text = s
             textSize = size
             setTextColor(color)
-            if (bold) typeface = Typeface.DEFAULT_BOLD
+            typeface = font
         }
 
-    private fun rounded(color: Int, radius: Int = 18): GradientDrawable =
+    private fun surface(radius: Int, fill: Int, stroke: Int?): GradientDrawable =
         GradientDrawable().apply {
-            setColor(color)
+            setColor(fill)
             cornerRadius = dp(radius).toFloat()
+            if (stroke != null) setStroke(1, stroke)
         }
 
-    private fun card(): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        background = rounded(cardColor)
-        setPadding(dp(16), dp(14), dp(16), dp(16))
-        layoutParams = LinearLayout.LayoutParams(match, wrap).apply { bottomMargin = dp(12) }
+    private fun ripple(radius: Int, content: Drawable? = null): RippleDrawable =
+        RippleDrawable(
+            ColorStateList.valueOf(Color.argb(36, 255, 255, 255)),
+            content,
+            surface(radius, Color.WHITE, null)
+        )
+
+    private fun page(title: String, subtitle: String): Triple<ScrollView, LinearLayout, TextView> {
+        val col = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(28), dp(20), dp(32))
+        }
+        col.addView(tv(title, 30f, cText, fontMedium))
+        val sub = tv(subtitle, 14f, cMuted).apply { setPadding(0, dp(4), 0, dp(20)) }
+        col.addView(sub)
+        val scroll = ScrollView(ctx).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
+            addView(col)
+        }
+        return Triple(scroll, col, sub)
     }
 
-    private fun button(s: String, color: Int, onClick: () -> Unit): TextView = TextView(this).apply {
+    private fun card(): LinearLayout = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        background = surface(18, cSurface, cBorder)
+        setPadding(dp(16), dp(16), dp(16), dp(16))
+        layoutParams = lp(match, wrap)
+    }
+
+    private fun section(title: String): TextView =
+        tv(title.uppercase(), 11f, cFaint, fontMedium).apply {
+            letterSpacing = 0.12f
+            setPadding(dp(4), dp(26), 0, dp(10))
+        }
+
+    private fun divider(margin: Int = 14): View = View(ctx).apply {
+        setBackgroundColor(cBorder)
+        layoutParams = lp(match, 1).apply {
+            topMargin = dp(margin)
+            bottomMargin = dp(margin)
+        }
+    }
+
+    private fun space(h: Int): View = View(ctx).apply { layoutParams = lp(match, dp(h)) }
+
+    private fun primaryButton(s: String, onClick: () -> Unit): TextView = TextView(ctx).apply {
         text = s
-        textSize = 16f
-        setTextColor(Color.BLACK)
-        typeface = Typeface.DEFAULT_BOLD
+        textSize = 15f
+        setTextColor(cBg)
+        typeface = fontMedium
         gravity = Gravity.CENTER
-        background = rounded(color, 14)
+        background = RippleDrawable(
+            ColorStateList.valueOf(Color.argb(40, 0, 0, 0)),
+            surface(12, cText, null),
+            null
+        )
         setPadding(dp(12), dp(14), dp(12), dp(14))
-        layoutParams = LinearLayout.LayoutParams(match, wrap).apply { topMargin = dp(12) }
+        layoutParams = lp(match, wrap).apply { topMargin = dp(16) }
         setOnClickListener { onClick() }
     }
 
-    private fun bar(): ProgressBar =
-        ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100
-            progressTintList = ColorStateList.valueOf(accent)
-            progressBackgroundTintList = ColorStateList.valueOf(trackColor)
-            layoutParams = LinearLayout.LayoutParams(match, dp(10)).apply { topMargin = dp(10) }
+    private fun dangerButton(s: String, onClick: () -> Unit): TextView = TextView(ctx).apply {
+        text = s
+        textSize = 15f
+        setTextColor(cBad)
+        typeface = fontMedium
+        gravity = Gravity.CENTER
+        background = RippleDrawable(
+            ColorStateList.valueOf(alpha(cBad, 50)),
+            surface(12, alpha(cBad, 22), alpha(cBad, 120)),
+            null
+        )
+        setPadding(dp(12), dp(14), dp(12), dp(14))
+        layoutParams = lp(match, wrap).apply { topMargin = dp(16) }
+        setOnClickListener { onClick() }
+    }
+
+    private fun pill(s: String, color: Int): TextView =
+        tv(s, 11f, color, fontMedium).apply {
+            letterSpacing = 0.04f
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            background = surface(50, alpha(color, 38), null)
         }
 
-    private fun page(): Pair<ScrollView, LinearLayout> {
-        val col = LinearLayout(this).apply {
+    private fun updatePill(p: TextView, s: String, color: Int) {
+        p.text = s
+        p.setTextColor(color)
+        p.background = surface(50, alpha(color, 38), null)
+    }
+
+    private fun styledSwitch(): Switch = Switch(ctx).apply {
+        thumbTintList = ColorStateList(checkedStates, intArrayOf(Color.WHITE, cMuted))
+        trackTintList = ColorStateList(checkedStates, intArrayOf(cAccent, cTrack))
+    }
+
+    private fun textsColumn(title: String, subtitle: String): LinearLayout =
+        LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(6), dp(16), dp(24))
+            setPadding(0, 0, dp(12), 0)
+            addView(tv(title, 15f, cText))
+            addView(tv(subtitle, 12.5f, cMuted).apply { setPadding(0, dp(2), 0, 0) })
         }
-        val scroll = ScrollView(this).apply {
-            isFillViewport = true
-            addView(col)
+
+    private fun switchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit): View {
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
-        return scroll to col
+        row.addView(textsColumn(title, subtitle), lp(0, wrap, 1f))
+        val sw = styledSwitch().apply {
+            isChecked = checked
+            setOnCheckedChangeListener { _, v -> onChange(v) }
+        }
+        row.addView(sw)
+        return row
+    }
+
+    private fun settingRow(title: String, subtitle: String, onClick: () -> Unit): View {
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(10), 0, dp(10))
+            background = ripple(10)
+            setOnClickListener { onClick() }
+        }
+        row.addView(textsColumn(title, subtitle), lp(0, wrap, 1f))
+        row.addView(tv("›", 24f, cFaint))
+        return row
+    }
+
+    private fun infoRow(key: String, value: String): View {
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        row.addView(tv(key, 14f, cMuted), lp(0, wrap, 1f))
+        row.addView(tv(value, 14f, cText, fontMedium).apply {
+            gravity = Gravity.END
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }, lp(0, wrap, 1.4f))
+        return row
+    }
+
+    private fun segmented(options: List<String>, selectedIdx: Int, onSelect: (Int) -> Unit): LinearLayout {
+        val box = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = surface(12, cSurface, cBorder)
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            layoutParams = lp(match, wrap)
+        }
+        val items = mutableListOf<TextView>()
+        fun paint(sel: Int) {
+            items.forEachIndexed { i, t ->
+                val on = i == sel
+                t.background = if (on) surface(9, cText, null) else null
+                t.setTextColor(if (on) cBg else cMuted)
+            }
+        }
+        options.forEachIndexed { i, o ->
+            val t = tv(o, 13f, cMuted, fontMedium).apply {
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(dp(4), dp(9), dp(4), dp(9))
+                setOnClickListener {
+                    paint(i)
+                    onSelect(i)
+                }
+            }
+            items.add(t)
+            box.addView(t, lp(0, wrap, 1f))
+        }
+        paint(selectedIdx)
+        return box
+    }
+
+    private fun emptyState(title: String, subtitle: String): View = card().apply {
+        gravity = Gravity.CENTER_HORIZONTAL
+        setPadding(dp(20), dp(28), dp(20), dp(28))
+        addView(tv(title, 16f, cText, fontMedium).apply { gravity = Gravity.CENTER })
+        addView(tv(subtitle, 13f, cMuted).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, 0)
+        })
     }
 }

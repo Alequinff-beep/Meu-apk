@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg">#0B0F1A</color>
-    <color name="accent">#00E5FF</color>
-    <color name="icon_bg">#111827</color>
+    <color name="bg">#0A0A0B</color>
+    <color name="accent">#9B87F5</color>
+    <color name="icon_bg">#0A0A0B</color>
 
     <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/bg</item>
         <item name="android:statusBarColor">@color/bg</item>
-        <item name="android:navigationBarColor">#161C2C</item>
+        <item name="android:navigationBarColor">#0A0A0B</item>
         <item name="android:colorAccent">@color/accent</item>
     </style>
 </resources>
