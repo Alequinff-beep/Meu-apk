@@ -1,0 +1,15 @@
+# Histórico de versões
+
+## v1.0.0: primeira versão oficial
+- Boas-vindas com permissões
+- Bloco "Modo Jogo" no painel rápido
+- Atalhos de jogos na tela inicial (abrem com o Modo Jogo)
+- Tela Sobre, splash e ícone temático
+- APK de lançamento (release)
+
+## Builds de teste (antes da v1)
+- **Build 3:** visual minimalista, aba Ferramentas com ping, busca de jogos, limpeza de prints, WhatsApp e duplicados
+- **Build 2:** primeira versão com Painel, Modo Jogo, Jogos e Limpeza
+
+## Como lançar uma nova versão
+Mude o número em `version.txt` (por exemplo `1.1.0`), atualize `RELEASE_NOTES.md` e faça push na branch `game-turbo`. O GitHub cria a release `v1.1.0` sozinho.

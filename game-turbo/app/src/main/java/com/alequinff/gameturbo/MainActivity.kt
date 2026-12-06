@@ -4,9 +4,15 @@ import android.Manifest
 import android.app.Activity
 import android.app.ActivityManager
 import android.app.AlertDialog
-import android.app.NotificationManager
+import android.app.StatusBarManager
+import android.content.ComponentName
 import android.content.ContentUris
 import android.content.Context
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.Icon
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
@@ -105,6 +111,8 @@ class MainActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
 
     private lateinit var content: FrameLayout
+    private lateinit var bottomBar: LinearLayout
+    private var onboardingStep = -1
     private val navIcons = mutableListOf<ImageView>()
     private val navLabels = mutableListOf<TextView>()
     private var currentTab = 0
@@ -178,7 +186,8 @@ class MainActivity : Activity() {
         }
         content = FrameLayout(ctx)
         root.addView(content, lp(match, 0, 1f))
-        root.addView(View(ctx).apply { setBackgroundColor(cBorder) }, lp(match, 1))
+        bottomBar = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        bottomBar.addView(View(ctx).apply { setBackgroundColor(cBorder) }, lp(match, 1))
 
         val nav = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -206,14 +215,19 @@ class MainActivity : Activity() {
             navLabels.add(t)
             nav.addView(item, lp(0, wrap, 1f))
         }
-        root.addView(nav, lp(match, wrap))
+        bottomBar.addView(nav, lp(match, wrap))
+        root.addView(bottomBar, lp(match, wrap))
 
         setContentView(root)
-        showTab(0)
+        if (prefs.getBoolean("onboarded", false)) showTab(0) else showOnboarding(0)
     }
 
     override fun onResume() {
         super.onResume()
+        if (onboardingStep >= 0) {
+            showOnboarding(onboardingStep)
+            return
+        }
         syncGameModeState()
         if (currentTab == 0) startRefresh()
     }
@@ -301,13 +315,7 @@ class MainActivity : Activity() {
                     prefs.getBoolean("strict", false)
                 ) { v ->
                     prefs.edit().putBoolean("strict", v).apply()
-                    if (isGameOn()) {
-                        try {
-                            nm().setInterruptionFilter(gameFilter())
-                        } catch (e: Exception) {
-                            // permissão revogada
-                        }
-                    }
+                    GameMode.reapply(ctx)
                 }
             )
         })
@@ -480,49 +488,24 @@ class MainActivity : Activity() {
 
     // ---------------- Modo Jogo ----------------
 
-    private fun nm(): NotificationManager = getSystemService(NotificationManager::class.java)
-
-    private fun isGameOn() = prefs.getBoolean("gameMode", false)
-
-    private fun gameFilter() =
-        if (prefs.getBoolean("strict", false)) NotificationManager.INTERRUPTION_FILTER_ALARMS
-        else NotificationManager.INTERRUPTION_FILTER_PRIORITY
+    private fun isGameOn() = GameMode.isOn(this)
 
     private fun setGameMode(on: Boolean, askPermission: Boolean): Boolean {
-        val nm = nm()
-        if (!nm.isNotificationPolicyAccessGranted) {
+        if (!GameMode.hasAccess(this)) {
             if (askPermission) {
                 toast("Ative o Game Turbo na lista do Não Perturbe e volte aqui.")
                 openIntents(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
             }
             return false
         }
-        try {
-            if (on) {
-                if (!isGameOn()) {
-                    prefs.edit()
-                        .putInt("prevFilter", nm.currentInterruptionFilter)
-                        .putLong("gameStart", System.currentTimeMillis())
-                        .apply()
-                }
-                nm.setInterruptionFilter(gameFilter())
-            } else {
-                val prev = prefs.getInt("prevFilter", NotificationManager.INTERRUPTION_FILTER_ALL)
-                nm.setInterruptionFilter(if (prev in 1..4) prev else NotificationManager.INTERRUPTION_FILTER_ALL)
-            }
-        } catch (e: Exception) {
-            toast("Não foi possível alterar o Não Perturbe.")
-            return false
-        }
-        prefs.edit().putBoolean("gameMode", on).apply()
+        val ok = GameMode.set(this, on)
+        if (!ok) toast("Não foi possível alterar o Não Perturbe.")
         refreshGameUi()
-        return true
+        return ok
     }
 
     private fun syncGameModeState() {
-        if (isGameOn() && nm().currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL) {
-            prefs.edit().putBoolean("gameMode", false).apply()
-        }
+        GameMode.sync(this)
         refreshGameUi()
     }
 
@@ -536,10 +519,10 @@ class MainActivity : Activity() {
         }
         gameStatus.text = when {
             on -> {
-                val mins = (System.currentTimeMillis() - prefs.getLong("gameStart", System.currentTimeMillis())) / 60000
+                val mins = (System.currentTimeMillis() - GameMode.startedAt(this)) / 60000
                 if (mins < 1) "Ativo agora" else "Ativo há $mins min"
             }
-            !nm().isNotificationPolicyAccessGranted -> "Toque para liberar a permissão"
+            !GameMode.hasAccess(this) -> "Toque para liberar a permissão"
             else -> "Desligado"
         }
         gameStatus.setTextColor(if (on) cAccent else cMuted)
@@ -689,6 +672,7 @@ class MainActivity : Activity() {
         val opts = arrayOf(
             "Jogar com Modo Jogo",
             "Jogar sem Modo Jogo",
+            "Criar atalho na tela inicial",
             "Informações do app (limpar cache)",
             if (app.isGame) "Remover dos jogos" else "Marcar como jogo"
         )
@@ -698,7 +682,8 @@ class MainActivity : Activity() {
                 when (which) {
                     0 -> launchGame(app, true)
                     1 -> launchGame(app, false)
-                    2 -> openIntents(
+                    2 -> pinShortcut(app)
+                    3 -> openIntents(
                         Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${app.pkg}"))
                     )
                     else -> toggleGame(app)
@@ -731,7 +716,7 @@ class MainActivity : Activity() {
             return
         }
         val now = System.currentTimeMillis()
-        prefs.edit().putLong("last_${app.pkg}", now).apply()
+        GameMode.markPlayed(this, app.pkg)
         appsCache = appsCache.map { if (it.pkg == app.pkg) it.copy(lastPlayed = now) else it }
         if (withMode) {
             if (setGameMode(true, false)) toast("Modo Jogo ativado")
@@ -828,6 +813,10 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == reqMedia && onboardingStep >= 0) {
+            showOnboarding(onboardingStep)
+            return
+        }
         if (requestCode == reqMedia) {
             if (grantResults.none { it == PackageManager.PERMISSION_GRANTED }) {
                 toast("Sem permissão para ver seus arquivos, não dá pra analisar.")
@@ -1163,7 +1152,19 @@ class MainActivity : Activity() {
             }
         })
 
-        col.addView(tv("Game Turbo ${appVersion()}", 12f, cFaint).apply {
+        col.addView(section("Game Turbo"))
+        col.addView(card().apply {
+            setPadding(dp(16), dp(6), dp(12), dp(6))
+            if (Build.VERSION.SDK_INT >= 33) {
+                addView(settingRow("Bloco do painel rápido", "Ligue o Modo Jogo pela barra de notificações") { requestAddTile() })
+                addView(divider(4))
+            }
+            addView(settingRow("Sobre o Game Turbo", "Como funciona e o que ele faz de verdade") { showAbout() })
+            addView(divider(4))
+            addView(settingRow("Ver boas-vindas de novo", "Revise permissões e dicas") { showOnboarding(0) })
+        })
+
+        col.addView(tv("Game Turbo v${appVersion()}", 12f, cFaint).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(28), 0, 0)
         }, lp(match, wrap))
@@ -1250,6 +1251,243 @@ class MainActivity : Activity() {
         packageManager.getPackageInfo(packageName, 0).versionName ?: ""
     } catch (e: Exception) {
         ""
+    }
+
+    // =====================================================================
+    // Boas-vindas
+    // =====================================================================
+
+    private fun showOnboarding(step: Int) {
+        onboardingStep = step
+        bottomBar.visibility = View.GONE
+        handler.removeCallbacks(refresher)
+        content.removeAllViews()
+        content.addView(buildOnboarding(step))
+    }
+
+    private fun finishOnboarding() {
+        prefs.edit().putBoolean("onboarded", true).apply()
+        onboardingStep = -1
+        bottomBar.visibility = View.VISIBLE
+        syncGameModeState()
+        showTab(0)
+    }
+
+    private fun buildOnboarding(step: Int): View {
+        val col = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(32), dp(24), dp(24))
+        }
+
+        val dots = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+        for (i in 0..2) {
+            dots.addView(
+                View(ctx).apply { background = surface(4, if (i == step) cText else cTrack, null) },
+                lp(dp(if (i == step) 22 else 8), dp(6)).apply { marginEnd = dp(6) }
+            )
+        }
+        col.addView(dots)
+
+        val body = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(24), 0, dp(24))
+        }
+        col.addView(body, lp(match, 0, 1f))
+
+        when (step) {
+            0 -> {
+                body.addView(ImageView(ctx).apply {
+                    setImageResource(R.drawable.ic_bolt)
+                    background = surface(26, cSurface, cBorder)
+                }, lp(dp(88), dp(88)))
+                body.addView(tv("Game Turbo", 34f, cText, fontMedium).apply { setPadding(0, dp(28), 0, 0) })
+                body.addView(
+                    tv("Seu celular pronto para jogar. Sem truques, só o que funciona de verdade.", 16f, cMuted)
+                        .apply { setPadding(0, dp(8), 0, dp(28)) }
+                )
+                listOf(
+                    "Modo Jogo sem notificações",
+                    "Temperatura e desempenho em tempo real",
+                    "Limpeza de arquivos com segurança",
+                    "Teste de ping para servidores de jogos"
+                ).forEach { body.addView(bullet(it)) }
+            }
+            1 -> {
+                body.addView(tv("Permissões", 34f, cText, fontMedium))
+                body.addView(
+                    tv("O Game Turbo só pede o que usa. Você pode mudar isso depois.", 16f, cMuted)
+                        .apply { setPadding(0, dp(8), 0, dp(28)) }
+                )
+                val mediaOk = mediaPermissions().any { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+                body.addView(card().apply {
+                    addView(
+                        permissionRow("Não Perturbe", "Para o Modo Jogo silenciar as notificações", GameMode.hasAccess(ctx)) {
+                            openIntents(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+                        }
+                    )
+                    addView(divider())
+                    addView(
+                        permissionRow("Fotos, vídeos e áudios", "Para encontrar arquivos grandes e duplicados", mediaOk) {
+                            requestPermissions(mediaPermissions(), reqMedia)
+                        }
+                    )
+                })
+            }
+            else -> {
+                body.addView(tv("Tudo pronto", 34f, cText, fontMedium))
+                body.addView(
+                    tv("Duas dicas para aproveitar melhor:", 16f, cMuted)
+                        .apply { setPadding(0, dp(8), 0, dp(28)) }
+                )
+                body.addView(card().apply {
+                    addView(tv("Bloco do painel rápido", 15f, cText, fontMedium))
+                    addView(
+                        tv(
+                            if (Build.VERSION.SDK_INT >= 33) "Ligue o Modo Jogo direto da barra de notificações."
+                            else "Puxe a barra de notificações, toque no lápis e arraste o bloco Modo Jogo.",
+                            13f, cMuted
+                        ).apply { setPadding(0, dp(4), 0, 0) }
+                    )
+                    if (Build.VERSION.SDK_INT >= 33) addView(smallButton("Adicionar bloco") { requestAddTile() })
+                })
+                body.addView(space(12))
+                body.addView(card().apply {
+                    addView(tv("Atalhos na tela inicial", 15f, cText, fontMedium))
+                    addView(
+                        tv("Na aba Jogos, segure um jogo e escolha \"Criar atalho\". Ele abre já com o Modo Jogo.", 13f, cMuted)
+                            .apply { setPadding(0, dp(4), 0, 0) }
+                    )
+                })
+            }
+        }
+
+        val label = when (step) {
+            0 -> "Começar"
+            1 -> "Continuar"
+            else -> "Entrar"
+        }
+        col.addView(primaryButton(label) { if (step < 2) showOnboarding(step + 1) else finishOnboarding() })
+        if (step == 1) {
+            col.addView(tv("Pular por enquanto", 14f, cMuted, fontMedium).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(16), 0, dp(4))
+                setOnClickListener { showOnboarding(2) }
+            }, lp(match, wrap))
+        }
+
+        return ScrollView(ctx).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
+            addView(col)
+        }
+    }
+
+    private fun bullet(text: String): View {
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(8), 0, dp(8))
+        }
+        row.addView(View(ctx).apply { background = surface(4, cAccent, null) }, lp(dp(7), dp(7)))
+        row.addView(tv(text, 15f, cText).apply { setPadding(dp(14), 0, 0, 0) })
+        return row
+    }
+
+    private fun permissionRow(title: String, subtitle: String, granted: Boolean, onAllow: () -> Unit): View {
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        row.addView(textsColumn(title, subtitle), lp(0, wrap, 1f))
+        if (granted) row.addView(pill("Permitido", cGood), lp(wrap, wrap))
+        else row.addView(smallButton("Permitir", onAllow), lp(wrap, wrap))
+        return row
+    }
+
+    private fun smallButton(s: String, onClick: () -> Unit): TextView = tv(s, 13f, cBg, fontMedium).apply {
+        gravity = Gravity.CENTER
+        background = RippleDrawable(
+            ColorStateList.valueOf(Color.argb(40, 0, 0, 0)),
+            surface(50, cText, null),
+            null
+        )
+        setPadding(dp(16), dp(8), dp(16), dp(8))
+        layoutParams = lp(wrap, wrap).apply { topMargin = dp(14) }
+        setOnClickListener { onClick() }
+    }
+
+    // ---------------- Bloco, atalhos e Sobre ----------------
+
+    private fun requestAddTile() {
+        if (Build.VERSION.SDK_INT < 33) {
+            toast("Puxe a barra de notificações, toque no lápis e arraste o bloco Modo Jogo.")
+            return
+        }
+        try {
+            val sbm = getSystemService(StatusBarManager::class.java)
+            sbm.requestAddTileService(
+                ComponentName(this, GameTileService::class.java),
+                "Modo Jogo",
+                Icon.createWithResource(this, R.drawable.ic_tile),
+                mainExecutor
+            ) { result ->
+                // 2 = adicionado, 1 = já estava adicionado
+                when (result) {
+                    2 -> toast("Bloco adicionado ao painel rápido")
+                    1 -> toast("O bloco já está no painel rápido")
+                    else -> {}
+                }
+            }
+        } catch (e: Exception) {
+            toast("Adicione pelo lápis da barra de notificações.")
+        }
+    }
+
+    private fun pinShortcut(app: AppItem) {
+        val sm = getSystemService(ShortcutManager::class.java)
+        if (sm == null || !sm.isRequestPinShortcutSupported) {
+            toast("Sua tela inicial não aceita atalhos.")
+            return
+        }
+        try {
+            val size = dp(108)
+            val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            val d = app.icon.constantState?.newDrawable()?.mutate() ?: app.icon
+            d.setBounds(0, 0, size, size)
+            d.draw(canvas)
+            val intent = Intent(this, LaunchActivity::class.java)
+                .setAction(Intent.ACTION_VIEW)
+                .putExtra("pkg", app.pkg)
+            val info = ShortcutInfo.Builder(this, "game_${app.pkg}")
+                .setShortLabel(app.label)
+                .setLongLabel("${app.label} com Modo Jogo")
+                .setIcon(Icon.createWithBitmap(bmp))
+                .setIntent(intent)
+                .build()
+            sm.requestPinShortcut(info, null)
+        } catch (e: Exception) {
+            toast("Não foi possível criar o atalho.")
+        }
+    }
+
+    private fun showAbout() {
+        val plays = prefs.getInt("playsTotal", 0)
+        val msg = "O Game Turbo não usa truques de \"limpar RAM\". No Android isso deixa o celular mais lento, " +
+            "porque os apps fechados reabrem e gastam mais bateria.\n\n" +
+            "O que ele faz de verdade:\n" +
+            "• Silencia notificações durante o jogo\n" +
+            "• Mostra a temperatura e avisa antes do celular perder desempenho\n" +
+            "• Ajuda a liberar espaço com segurança\n" +
+            "• Mede o ping até servidores de jogos\n\n" +
+            "Jogos abertos pelo Game Turbo: $plays\n\n" +
+            "Sem anúncios e sem coleta de dados."
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Game Turbo v${appVersion()}")
+            .setMessage(msg)
+            .setPositiveButton("Entendi", null)
+            .show()
     }
 
     // =====================================================================
