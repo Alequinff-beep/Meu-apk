@@ -58,7 +58,15 @@ jobs:
       - name: Compilar o APK de lançamento
         run: |
           export GT_DEBUG_KEYSTORE="$HOME/gt-keystore/debug.keystore"
-          gradle assembleRelease --no-daemon --stacktrace
+          set +e
+          gradle assembleRelease --no-daemon > build.log 2>&1
+          status=$?
+          tail -60 build.log
+          if [ $status -ne 0 ]; then
+            msg=$(grep -E "^e: |error:|What went wrong" -A2 build.log | head -30 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            echo "::error title=Erro de compilação::${msg}"
+          fi
+          exit $status
 
       - name: Renomear o APK
         run: cp app/build/outputs/apk/release/app-release.apk "GameTurbo-v${APP_VERSION}.apk"

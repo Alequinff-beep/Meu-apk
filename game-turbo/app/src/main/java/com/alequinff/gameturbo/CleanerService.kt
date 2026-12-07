@@ -395,7 +395,7 @@ class CleanerService : AccessibilityService() {
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 gravity = Gravity.CENTER
             }
-            val text = TextView(this).apply {
+            val subtitle = TextView(this).apply {
                 textSize = 15f
                 setTextColor(Color.parseColor("#8B8B94"))
                 gravity = Gravity.CENTER
@@ -419,7 +419,7 @@ class CleanerService : AccessibilityService() {
                 setOnClickListener { if (running) finishRun(true) }
             }
             box.addView(title)
-            box.addView(text)
+            box.addView(subtitle)
             box.addView(bar, LinearLayout.LayoutParams(dp(220), dp(6)))
             box.addView(View(this), LinearLayout.LayoutParams(1, dp(36)))
             box.addView(cancel)
@@ -434,7 +434,7 @@ class CleanerService : AccessibilityService() {
             wm.addView(box, lp)
             overlay = box
             overlayTitle = title
-            overlayText = text
+            overlayText = subtitle
             overlayBar = bar
         } catch (e: Exception) {
             overlay = null
