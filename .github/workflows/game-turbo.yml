@@ -42,6 +42,16 @@ jobs:
           path: ~/gt-keystore
           key: game-turbo-keystore-v1
 
+      - name: Usar a chave fixa do secret GT_KEYSTORE_B64 (se existir)
+        env:
+          KS_B64: ${{ secrets.GT_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            mkdir -p "$HOME/gt-keystore"
+            echo "$KS_B64" | base64 -d > "$HOME/gt-keystore/debug.keystore"
+            echo "Usando a chave fixa do secret"
+          fi
+
       - name: Criar a chave (só na primeira vez)
         run: |
           mkdir -p "$HOME/gt-keystore"

@@ -4,7 +4,11 @@ import android.Manifest
 import android.app.Activity
 import android.app.ActivityManager
 import android.app.AlertDialog
+import android.app.DownloadManager
 import android.app.StatusBarManager
+import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.ContentUris
 import android.content.Context
@@ -55,6 +59,7 @@ import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import java.io.File
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -115,6 +120,7 @@ class MainActivity : Activity() {
     private lateinit var content: FrameLayout
     private lateinit var bottomBar: LinearLayout
     private var onboardingStep = -1
+    private var downloadId = -1L
     private val navIcons = mutableListOf<ImageView>()
     private val navLabels = mutableListOf<TextView>()
     private var currentTab = 0
@@ -234,6 +240,16 @@ class MainActivity : Activity() {
         root.addView(bottomBar, lp(match, wrap))
 
         setContentView(root)
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(downloadReceiver, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), Context.RECEIVER_EXPORTED)
+            } else {
+                registerReceiver(downloadReceiver, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE))
+            }
+        } catch (e: Exception) {
+            // sem atualização automática pelo app
+        }
+        if (prefs.getBoolean("onboarded", false)) checkUpdates(false)
         if (prefs.getBoolean("onboarded", false)) {
             showTab(if (intent?.getBooleanExtra("openClean", false) == true) 2 else 0)
         } else {
@@ -257,6 +273,15 @@ class MainActivity : Activity() {
         if (currentTab == 0) startRefresh()
         if (currentTab == 2 && !analyzing) showTab(2)
         CleanerService.takeResult()?.let { showRunSummary(it) }
+    }
+
+    override fun onDestroy() {
+        try {
+            unregisterReceiver(downloadReceiver)
+        } catch (e: Exception) {
+            // já removido
+        }
+        super.onDestroy()
     }
 
     override fun onPause() {
@@ -295,6 +320,19 @@ class MainActivity : Activity() {
 
     private fun buildDashboard(): View {
         val (scroll, col, _) = page("Painel", deviceName())
+
+        val upd = savedRelease()
+        if (upd != null) {
+            col.addView(card().apply {
+                background = surface(18, alpha(cAccent, 28), alpha(cAccent, 110))
+                addView(tv("Atualização disponível", 16f, cText, fontMedium))
+                addView(tv("A versão ${upd.version} está pronta para instalar.", 13f, cMuted).apply {
+                    setPadding(0, dp(2), 0, 0)
+                })
+                addView(primaryButton("Ver novidades e atualizar") { showUpdateDialog(upd) })
+            })
+            col.addView(space(12))
+        }
 
         val rings = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
         ringRam = RingView(ctx)
@@ -354,6 +392,17 @@ class MainActivity : Activity() {
                 ) { v ->
                     prefs.edit().putBoolean("strict", v).apply()
                     GameMode.reapply(ctx)
+                }
+            )
+            addView(divider())
+            addView(
+                switchRow(
+                    "Detectar jogos automaticamente",
+                    "Liga ao abrir qualquer jogo e desliga ao sair (usa o Assistente)",
+                    prefs.getBoolean("autoDetect", false)
+                ) { v ->
+                    prefs.edit().putBoolean("autoDetect", v).apply()
+                    if (v && !CleanerService.isEnabled(ctx)) showAssistantSetup()
                 }
             )
         })
@@ -710,18 +759,21 @@ class MainActivity : Activity() {
         val opts = arrayOf(
             "Jogar com Modo Jogo",
             "Jogar sem Modo Jogo",
+            "Perfil do jogo",
             "Criar atalho na tela inicial",
             "Informações do app (limpar cache)",
             if (app.isGame) "Remover dos jogos" else "Marcar como jogo"
         )
+        val played = formatPlayTime(GameMode.playTime(ctx, app.pkg))
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle(app.label)
+            .setTitle(if (played.isEmpty()) app.label else "${app.label} · $played")
             .setItems(opts) { _, which ->
                 when (which) {
                     0 -> launchGame(app, true)
                     1 -> launchGame(app, false)
-                    2 -> pinShortcut(app)
-                    3 -> openIntents(
+                    2 -> showProfile(app)
+                    3 -> pinShortcut(app)
+                    4 -> openIntents(
                         Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${app.pkg}"))
                     )
                     else -> toggleGame(app)
@@ -757,10 +809,10 @@ class MainActivity : Activity() {
         GameMode.markPlayed(this, app.pkg)
         appsCache = appsCache.map { if (it.pkg == app.pkg) it.copy(lastPlayed = now) else it }
         if (withMode) {
-            if (setGameMode(true, false)) toast("Modo Jogo ativado")
-            else toast("Libere o Não Perturbe no Painel para silenciar notificações.")
+            if (!GameMode.hasAccess(this)) toast("Libere o Não Perturbe no Painel para silenciar notificações.")
+            else if (GameMode.enterGame(this, app.pkg)) toast("Modo Jogo ativado")
         }
-        if (prefs.getBoolean("hibOnLaunch", false) && hibernateNow(intent, app.pkg)) return
+        if (GameMode.shouldHibernate(this, app.pkg) && hibernateNow(intent, app.pkg)) return
         startActivity(intent)
     }
 
@@ -1651,6 +1703,14 @@ class MainActivity : Activity() {
             }
         })
 
+        col.addView(section("Assistente de limpeza"))
+        col.addView(card().apply {
+            setPadding(dp(16), dp(6), dp(12), dp(6))
+            addView(settingRow("Testar o Assistente", "Limpa o cache do próprio Game Turbo para ver se funciona") { testAssistant() })
+            addView(divider(4))
+            addView(settingRow("Relatório do Assistente", "Veja e copie onde ele falhou no seu celular") { showAssistantReport() })
+        })
+
         col.addView(section("Game Turbo"))
         col.addView(card().apply {
             setPadding(dp(16), dp(6), dp(12), dp(6))
@@ -1658,6 +1718,8 @@ class MainActivity : Activity() {
                 addView(settingRow("Bloco do painel rápido", "Ligue o Modo Jogo pela barra de notificações") { requestAddTile() })
                 addView(divider(4))
             }
+            addView(settingRow("Verificar atualizações", "Versão instalada: ${appVersion()}") { checkUpdates(true) })
+            addView(divider(4))
             addView(settingRow("Sobre o Game Turbo", "Como funciona e o que ele faz de verdade") { showAbout() })
             addView(divider(4))
             addView(settingRow("Ver boas-vindas de novo", "Revise permissões e dicas") { showOnboarding(0) })
@@ -1986,6 +2048,177 @@ class MainActivity : Activity() {
             .setTitle("Game Turbo v${appVersion()}")
             .setMessage(msg)
             .setPositiveButton("Entendi", null)
+            .show()
+    }
+
+    // =====================================================================
+    // Atualizações
+    // =====================================================================
+
+    private val downloadReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
+            if (id != -1L && id == downloadId) installDownloaded(id)
+        }
+    }
+
+    private fun savedRelease(): Updater.Release? {
+        val v = prefs.getString("updVersion", null) ?: return null
+        if (Updater.compare(v, appVersion()) <= 0) return null
+        return Updater.Release(
+            v,
+            prefs.getString("updUrl", "") ?: "",
+            prefs.getString("updName", "GameTurbo.apk") ?: "GameTurbo.apk",
+            prefs.getString("updNotes", "") ?: ""
+        )
+    }
+
+    private fun checkUpdates(manual: Boolean) {
+        val last = prefs.getLong("updChecked", 0L)
+        if (!manual && System.currentTimeMillis() - last < 6L * 3600 * 1000) return
+        if (manual) toast("Procurando atualizações…")
+        Thread {
+            val r = Updater.latest()
+            runOnUiThread {
+                prefs.edit().putLong("updChecked", System.currentTimeMillis()).apply()
+                if (r != null && Updater.compare(r.version, appVersion()) > 0) {
+                    prefs.edit()
+                        .putString("updVersion", r.version)
+                        .putString("updUrl", r.apkUrl)
+                        .putString("updName", r.apkName)
+                        .putString("updNotes", r.notes)
+                        .apply()
+                    if (currentTab == 0 && onboardingStep < 0) showTab(0)
+                    if (manual || prefs.getString("updShown", "") != r.version) {
+                        prefs.edit().putString("updShown", r.version).apply()
+                        showUpdateDialog(r)
+                    }
+                } else if (manual) {
+                    toast(if (r == null) "Não foi possível verificar agora." else "Você já está na versão mais nova.")
+                }
+            }
+        }.start()
+    }
+
+    private fun showUpdateDialog(r: Updater.Release) {
+        val notes = Updater.plainNotes(r.notes).take(1500)
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Game Turbo v${r.version} disponível")
+            .setMessage(if (notes.isBlank()) "Uma nova versão está pronta para instalar." else notes)
+            .setPositiveButton("Atualizar") { _, _ -> downloadUpdate(r) }
+            .setNeutralButton("Pelo navegador") { _, _ -> openIntents(Intent(Intent.ACTION_VIEW, Uri.parse(r.apkUrl))) }
+            .setNegativeButton("Depois", null)
+            .show()
+    }
+
+    private fun downloadUpdate(r: Updater.Release) {
+        if (!packageManager.canRequestPackageInstalls()) {
+            toast("Permita que o Game Turbo instale a atualização e toque em Atualizar de novo.")
+            openIntents(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            return
+        }
+        try {
+            File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), r.apkName).delete()
+            val req = DownloadManager.Request(Uri.parse(r.apkUrl))
+                .setTitle("Game Turbo v${r.version}")
+                .setMimeType("application/vnd.android.package-archive")
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, r.apkName)
+            downloadId = getSystemService(DownloadManager::class.java).enqueue(req)
+            toast("Baixando a v${r.version}…")
+        } catch (e: Exception) {
+            openIntents(Intent(Intent.ACTION_VIEW, Uri.parse(r.apkUrl)))
+        }
+    }
+
+    private fun installDownloaded(id: Long) {
+        val uri = try {
+            getSystemService(DownloadManager::class.java).getUriForDownloadedFile(id)
+        } catch (e: Exception) {
+            null
+        }
+        if (uri == null) {
+            toast("O download falhou. Tente pelo navegador.")
+            return
+        }
+        val i = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        openIntents(i)
+    }
+
+    // =====================================================================
+    // Perfil do jogo e Assistente
+    // =====================================================================
+
+    private fun formatPlayTime(ms: Long): String {
+        val mins = ms / 60000
+        return when {
+            mins < 1 -> ""
+            mins < 60 -> "$mins min jogados"
+            else -> "${mins / 60} h ${mins % 60} min jogados"
+        }
+    }
+
+    private fun showProfile(app: AppItem) {
+        val box = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(4), dp(20), dp(8))
+        }
+        fun group(title: String, opts: List<String>, key: String) {
+            box.addView(tv(title, 13f, cMuted, fontMedium).apply { setPadding(dp(2), dp(14), 0, dp(8)) })
+            box.addView(segmented(opts, prefs.getInt(key, 0)) { i -> prefs.edit().putInt(key, i).apply() })
+        }
+        group("Não Perturbe", listOf("Padrão", "Notificações", "Tudo", "Desligado"), "pDnd_${app.pkg}")
+        group("Hibernar apps antes de jogar", listOf("Padrão", "Sim", "Não"), "pHib_${app.pkg}")
+        group("Volume do jogo", listOf("Manter", "50%", "75%", "100%"), "pVol_${app.pkg}")
+        box.addView(
+            tv(
+                "\"Notificações\" silencia avisos. \"Tudo\" bloqueia também as chamadas. " +
+                    "\"Padrão\" segue as opções do Painel. O volume volta ao normal quando você sai do jogo.",
+                12f, cFaint
+            ).apply { setPadding(dp(2), dp(16), 0, 0) }
+        )
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Perfil: ${app.label}")
+            .setView(ScrollView(ctx).apply { addView(box) })
+            .setPositiveButton("Pronto", null)
+            .show()
+    }
+
+    private fun testAssistant() {
+        if (!CleanerService.isEnabled(ctx)) {
+            showAssistantSetup()
+            return
+        }
+        val label = try {
+            applicationInfo.loadLabel(packageManager).toString()
+        } catch (e: Exception) {
+            "Game Turbo"
+        }
+        val ok = CleanerService.start(
+            listOf(CleanerService.Step(CleanerService.MODE_CACHE, packageName, label)),
+            emptyMap(), 0L, null
+        )
+        if (!ok) toast("O Assistente ainda está iniciando. Tente de novo em instantes.")
+    }
+
+    private fun showAssistantReport() {
+        val log = prefs.getString("a11yLog", "") ?: ""
+        val header = "Aparelho: ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} · " +
+            "Game Turbo ${appVersion()}\n\n"
+        val body = if (log.isBlank()) "Nenhuma falha registrada. O Assistente funcionou em todas as telas até agora." else log
+        val full = header + body
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Relatório do Assistente")
+            .setMessage(full)
+            .setPositiveButton("Copiar") { _, _ ->
+                getSystemService(ClipboardManager::class.java)
+                    .setPrimaryClip(ClipData.newPlainText("Relatório Game Turbo", full))
+                toast("Relatório copiado. É só colar na conversa.")
+            }
+            .setNeutralButton("Apagar") { _, _ -> prefs.edit().remove("a11yLog").apply() }
+            .setNegativeButton("Fechar", null)
             .show()
     }
 

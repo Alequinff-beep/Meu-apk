@@ -1,18 +1,13 @@
-## Game Turbo v1.1.0: Limpeza profissional
+## Game Turbo v1.2.0: jogos no automático
 
-Baixe o arquivo **GameTurbo-v1.1.0.apk** abaixo e instale por cima da versão anterior. Precisa de Android 11 ou mais novo.
+Baixe o arquivo **GameTurbo-v1.2.0.apk** abaixo e instale por cima da versão anterior. Precisa de Android 11 ou mais novo.
 
 ### Novidades
-- **Análise completa:** encontra cache dos apps, temporários e logs, miniaturas, instaladores já usados, restos de apps desinstalados, pastas vazias, lixeira e downloads antigos, mostrando quanto cada item ocupa
-- **Assistente de limpeza:** limpa o cache de cada app sozinho, tocando em "Limpar cache" por você como o CCleaner, com uma tela de progresso e botão de cancelar
-- **Limpeza automática:** roda em segundo plano (diária, a cada 3 dias ou semanal) só com o que é seguro e avisa por notificação quanto liberou
-- **Hibernar apps:** fecha os apps escolhidos (forçar parada) para liberar memória, processador e internet. Pode rodar sozinho antes de cada jogo
-- **Otimização rápida:** um botão no Painel que limpa lixo, cache e hiberna apps de uma vez
-- Contador de quanto o Game Turbo já liberou no total
-
-### Permissões novas (todas opcionais)
-- **Todos os arquivos:** para achar temporários, miniaturas, APKs e restos
-- **Acesso ao uso:** para medir o cache de cada app
-- **Acessibilidade (Assistente de limpeza):** para tocar em "Limpar cache" e "Forçar parada" por você. Se o Android disser que a configuração é restrita, abra Informações do app › menu ⋮ › Permitir configurações restritas
+- **Detectar jogos automaticamente:** o Modo Jogo liga quando você abre qualquer jogo, mesmo pela tela inicial, e desliga quando você sai (precisa do Assistente de limpeza ativo)
+- **Perfil por jogo:** cada jogo tem seu próprio Não Perturbe (só notificações, tudo ou desligado), a opção de hibernar apps antes e o volume do jogo. O volume volta ao normal quando você sai
+- **Tempo jogado:** o Game Turbo conta quanto tempo você jogou cada jogo (aparece ao segurar o ícone)
+- **Atualização pelo app:** o Game Turbo avisa quando sai uma versão nova, mostra as novidades e baixa e instala sem sair do app
+- **Testar o Assistente:** confere se a limpeza de cache funciona no seu celular
+- **Relatório do Assistente:** registra onde ele falhou e quais botões estavam na tela, para ajustar o app ao seu aparelho. Dá para copiar com um toque
 
 Sem anúncios e sem coleta de dados.

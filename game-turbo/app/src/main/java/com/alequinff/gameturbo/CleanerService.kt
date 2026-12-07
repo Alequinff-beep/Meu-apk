@@ -135,7 +135,54 @@ class CleanerService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // O trabalho é feito por consulta periódica enquanto há uma sequência rodando.
+        // A limpeza é feita por consulta periódica; aqui só detectamos qual app está na frente.
+        if (event == null || running) return
+        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val pkg = event.packageName?.toString() ?: return
+        onForeground(pkg)
+    }
+
+    // ------------------------------------------------------------------
+    // Detecção automática de jogos
+    // ------------------------------------------------------------------
+
+    private var foreground: String? = null
+
+    private val exitCheck = Runnable {
+        val f = foreground
+        if (!running && f != null && !GameMode.isGame(this, f)) {
+            if (GameMode.prefs(this).getString("sessionPkg", null) != null) GameMode.exitGame(this)
+        }
+    }
+
+    private fun ignored(pkg: String): Boolean {
+        if (pkg == "android" || pkg == "com.android.systemui") return true
+        if (pkg.contains("permissioncontroller") || pkg.contains("packageinstaller")) return true
+        if (pkg == "com.google.android.gms" || pkg.startsWith("com.google.android.play.games")) return true
+        val ime = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD) ?: ""
+        return ime.startsWith("$pkg/")
+    }
+
+    private fun onForeground(pkg: String) {
+        val p = GameMode.prefs(this)
+        if (!p.getBoolean("autoDetect", false) || ignored(pkg)) return
+        foreground = pkg
+        handler.removeCallbacks(exitCheck)
+        val session = p.getString("sessionPkg", null)
+        if (GameMode.isGame(this, pkg)) {
+            if (session != pkg) {
+                val on = GameMode.enterGame(this, pkg)
+                if (on) {
+                    try {
+                        android.widget.Toast.makeText(this, "Modo Jogo ligado", android.widget.Toast.LENGTH_SHORT).show()
+                    } catch (e: Exception) {
+                        // sem aviso
+                    }
+                }
+            }
+        } else if (session != null) {
+            handler.postDelayed(exitCheck, 4000)
+        }
     }
 
     override fun onInterrupt() {}
@@ -213,6 +260,7 @@ class CleanerService : AccessibilityService() {
         val elapsed = System.currentTimeMillis() - phaseStart
         if (elapsed < 550) return
         if (elapsed > 5500) {
+            logFailure(s)
             advance()
             return
         }
@@ -343,6 +391,34 @@ class CleanerService : AccessibilityService() {
             return findExact(root, listOf("OK", "Ok"))
         }
         return findExact(root, if (requireCache) CONFIRM else CONFIRM + FORCE_STOP)
+    }
+
+    /** Guarda o que estava na tela quando um passo falhou, para ajustar a marca do aparelho. */
+    private fun logFailure(s: Step) {
+        try {
+            val root = targetRoot()
+            val texts = ArrayList<String>()
+            if (root != null) collectTexts(root, texts, 0)
+            val what = if (s.mode == MODE_CACHE) "limpar cache" else "forçar parada"
+            val time = java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
+            val line = "[$time] $what · etapa ${phase + 1} · ${s.label} · tela: ${root?.packageName}\n" +
+                "  Botões: ${texts.distinct().take(30).joinToString(" | ")}\n"
+            val p = GameMode.prefs(this)
+            val old = p.getString("a11yLog", "") ?: ""
+            p.edit().putString("a11yLog", (old + line).takeLast(6000)).apply()
+        } catch (e: Exception) {
+            // sem registro
+        }
+    }
+
+    private fun collectTexts(n: AccessibilityNodeInfo, out: MutableList<String>, depth: Int) {
+        if (depth > 30 || out.size > 80) return
+        val t = (n.text ?: n.contentDescription)?.toString()?.trim()
+        if (!t.isNullOrEmpty() && t.length <= 40) out.add(t)
+        for (i in 0 until n.childCount) {
+            val c = n.getChild(i) ?: continue
+            collectTexts(c, out, depth + 1)
+        }
     }
 
     private fun click(node: AccessibilityNodeInfo): Boolean {

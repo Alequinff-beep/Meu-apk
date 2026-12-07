@@ -17,10 +17,10 @@ class LaunchActivity : Activity() {
             return
         }
         GameMode.markPlayed(this, pkg)
-        if (GameMode.autoMode(this) && GameMode.set(this, true)) {
+        if (GameMode.autoMode(this) && GameMode.enterGame(this, pkg)) {
             Toast.makeText(this, "Modo Jogo ativado", Toast.LENGTH_SHORT).show()
         }
-        if (GameMode.prefs(this).getBoolean("hibOnLaunch", false) && CleanerService.isEnabled(this)) {
+        if (GameMode.shouldHibernate(this, pkg) && CleanerService.isEnabled(this)) {
             val steps = CleanerService.hibernateSteps(this, pkg)
             if (steps.isNotEmpty() && CleanerService.start(steps, emptyMap(), 0L, launch)) {
                 finish()

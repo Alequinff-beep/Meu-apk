@@ -1,5 +1,12 @@
 # Histórico de versões
 
+## v1.2.0: jogos no automático
+- Detecção automática de jogos (liga e desliga o Modo Jogo)
+- Perfil por jogo (Não Perturbe, hibernar, volume)
+- Tempo jogado por jogo
+- Aviso, download e instalação de atualizações pelo app
+- Testar o Assistente e relatório de falhas copiável
+
 ## v1.1.0: limpeza profissional
 - Análise completa (cache, temporários, miniaturas, APKs, restos, pastas vazias, lixeira, downloads antigos)
 - Assistente de limpeza por acessibilidade (limpa o cache app por app, com progresso)
