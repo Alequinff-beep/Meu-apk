@@ -39,6 +39,7 @@ import android.provider.Settings
 import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
+import android.text.format.DateUtils
 import android.text.format.Formatter
 import android.util.Size
 import android.view.Gravity
@@ -49,6 +50,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
@@ -149,6 +151,19 @@ class MainActivity : Activity() {
     @Volatile private var thumbGen = 0
     private lateinit var resultBox: LinearLayout
     private lateinit var deleteBtn: TextView
+    private lateinit var finderBox: LinearLayout
+
+    // Análise completa
+    private var junkCats: List<JunkCategory> = emptyList()
+    private var cacheApps: List<AppCache> = emptyList()
+    private var analyzing = false
+    private var analyzed = false
+    private var analysisTitle = ""
+    private var analysisStatus = ""
+    private val junkSelected = mutableSetOf<String>()
+    private lateinit var analysisBox: LinearLayout
+    private lateinit var cleanBtn: TextView
+    private val reqNotif = 12
 
     // ---------------- Ferramentas ----------------
     private val pingServers = listOf(
@@ -219,7 +234,17 @@ class MainActivity : Activity() {
         root.addView(bottomBar, lp(match, wrap))
 
         setContentView(root)
-        if (prefs.getBoolean("onboarded", false)) showTab(0) else showOnboarding(0)
+        if (prefs.getBoolean("onboarded", false)) {
+            showTab(if (intent?.getBooleanExtra("openClean", false) == true) 2 else 0)
+        } else {
+            showOnboarding(0)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (onboardingStep < 0 && intent.getBooleanExtra("openClean", false)) showTab(2)
     }
 
     override fun onResume() {
@@ -230,6 +255,8 @@ class MainActivity : Activity() {
         }
         syncGameModeState()
         if (currentTab == 0) startRefresh()
+        if (currentTab == 2 && !analyzing) showTab(2)
+        CleanerService.takeResult()?.let { showRunSummary(it) }
     }
 
     override fun onPause() {
@@ -282,6 +309,17 @@ class MainActivity : Activity() {
         col.addView(card().apply {
             setPadding(dp(8), dp(22), dp(8), dp(20))
             addView(rings)
+        })
+
+        // Otimização rápida
+        col.addView(space(12))
+        col.addView(card().apply {
+            addView(tv("Otimização rápida", 17f, cText, fontMedium))
+            val total = AutoClean.totalFreed(ctx)
+            val sub = if (total > 0) "Já liberou ${fmt(total)} no seu celular"
+            else "Limpa lixo, cache dos apps e hiberna apps com um toque"
+            addView(tv(sub, 13f, cMuted).apply { setPadding(0, dp(2), 0, 0) })
+            addView(primaryButton("Otimizar agora") { quickOptimize() })
         })
 
         // Modo Jogo
@@ -722,6 +760,7 @@ class MainActivity : Activity() {
             if (setGameMode(true, false)) toast("Modo Jogo ativado")
             else toast("Libere o Não Perturbe no Painel para silenciar notificações.")
         }
+        if (prefs.getBoolean("hibOnLaunch", false) && hibernateNow(intent, app.pkg)) return
         startActivity(intent)
     }
 
@@ -730,21 +769,482 @@ class MainActivity : Activity() {
     // =====================================================================
 
     private fun buildCleaner(): View {
-        val (scroll, col, _) = page("Limpeza", "Encontre o que está ocupando espaço")
+        val (scroll, col, _) = page("Limpeza", "Análise completa e limpeza automática")
+
+        // Permissões
+        val filesOk = Junk.hasFilesAccess()
+        val usageOk = Junk.hasUsageAccess(ctx)
+        val assistOk = CleanerService.isEnabled(ctx)
+        if (!filesOk || !usageOk || !assistOk) {
+            col.addView(card().apply {
+                addView(tv("Libere a limpeza completa", 16f, cText, fontMedium))
+                addView(tv("Cada permissão destrava uma parte da limpeza.", 13f, cMuted).apply {
+                    setPadding(0, dp(2), 0, 0)
+                })
+                addView(divider())
+                addView(permissionRow("Todos os arquivos", "Temporários, miniaturas, APKs e restos de apps", filesOk) {
+                    openFilesAccess()
+                })
+                addView(divider())
+                addView(permissionRow("Acesso ao uso", "Mede o cache de cada app", usageOk) { openUsageAccess() })
+                addView(divider())
+                addView(permissionRow("Assistente de limpeza", "Limpa o cache e hiberna apps sozinho", assistOk) {
+                    showAssistantSetup()
+                })
+            })
+            col.addView(space(12))
+        }
+
+        // Análise
+        analysisBox = card()
+        col.addView(analysisBox)
+        renderAnalysis()
+
+        // Automática
+        col.addView(section("Limpeza automática"))
+        col.addView(buildAutoCard())
+
+        // Hibernar
+        col.addView(section("Hibernar apps"))
+        col.addView(buildHibernateCard())
+
+        // Arquivos
+        col.addView(section("Encontrar arquivos"))
+        finderBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(finderBox)
+        renderFinder()
 
         col.addView(card().apply {
-            setPadding(dp(16), dp(10), dp(12), dp(10))
-            addView(settingRow("Limpeza do sistema", "Cache dos apps, temporários e downloads antigos") {
+            setPadding(dp(16), dp(6), dp(12), dp(6))
+            addView(settingRow("Ferramenta de limpeza do Android", "Abre a limpeza do próprio sistema") {
                 openSystemCleaner()
             })
-        })
+        }.also { (it.layoutParams as LinearLayout.LayoutParams).topMargin = dp(20) })
+        return scroll
+    }
 
-        col.addView(section("Procurar"))
+    // ---------------- Análise completa ----------------
+
+    private fun renderAnalysis() {
+        if (!::analysisBox.isInitialized) return
+        val box = analysisBox
+        box.removeAllViews()
+
+        if (analyzing) {
+            box.addView(tv(analysisTitle, 22f, cText, fontMedium))
+            box.addView(tv(analysisStatus, 13f, cMuted).apply { setPadding(0, dp(4), 0, 0) })
+            box.addView(ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).apply {
+                isIndeterminate = true
+                indeterminateTintList = ColorStateList.valueOf(cAccent)
+            }, lp(match, wrap).apply { topMargin = dp(14) })
+            return
+        }
+
+        if (!analyzed) {
+            box.addView(tv("Análise completa", 22f, cText, fontMedium))
+            box.addView(
+                tv(
+                    "Procura cache dos apps, temporários, miniaturas, instaladores, restos de apps " +
+                        "desinstalados e pastas vazias.",
+                    13f, cMuted
+                ).apply { setPadding(0, dp(4), 0, 0) }
+            )
+            box.addView(primaryButton("Analisar agora") { startAnalysis() })
+            return
+        }
+
+        val cacheTotal = cacheApps.sumOf { it.cache }
+        val found = junkCats.sumOf { it.bytes } + cacheTotal
+        box.addView(tv(fmt(found), 34f, cText, fontLight))
+        box.addView(tv("encontrados no seu celular", 13f, cMuted))
+        box.addView(divider())
+
+        // Cache dos apps
+        val usageOk = Junk.hasUsageAccess(ctx)
+        val assistOk = CleanerService.isEnabled(ctx)
+        val cacheDesc = when {
+            !usageOk -> "Permita o acesso ao uso para medir"
+            cacheApps.isEmpty() -> "Nenhum cache relevante"
+            !assistOk -> "${cacheApps.size} apps · ative o Assistente para limpar"
+            else -> "${cacheApps.size} apps · limpo pelo Assistente"
+        }
+        val cacheSetup: (() -> Unit)? = when {
+            !usageOk -> { { openUsageAccess() } }
+            !assistOk && cacheApps.isNotEmpty() -> { { showAssistantSetup() } }
+            else -> null
+        }
+        box.addView(junkRow("cache", "Cache dos apps", cacheDesc, fmt(cacheTotal), assistOk && cacheApps.isNotEmpty(), cacheSetup))
+
+        if (!Junk.hasFilesAccess()) {
+            box.addView(junkRow("files", "Arquivos inúteis", "Permita o acesso a todos os arquivos", "—", false) {
+                openFilesAccess()
+            })
+        } else {
+            val visible = junkCats.filter { it.count > 0 }
+            for (cat in visible) {
+                val countText = if (cat.id == "empty") "${cat.dirs.size} pastas" else "${cat.files.size} arquivos"
+                val sizeText = if (cat.id == "empty") "${cat.dirs.size}" else fmt(cat.bytes)
+                box.addView(junkRow(cat.id, cat.title, "$countText · ${cat.desc}", sizeText, true, null))
+            }
+            if (visible.isEmpty()) {
+                box.addView(tv("Nenhum arquivo inútil encontrado.", 13f, cGood).apply { setPadding(0, dp(8), 0, 0) })
+            }
+        }
+
+        cleanBtn = primaryButton("") { cleanSelectedJunk() }
+        box.addView(cleanBtn)
+        updateCleanBtn()
+    }
+
+    private fun junkRow(id: String, title: String, desc: String, size: String, enabled: Boolean, setup: (() -> Unit)?): View {
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(6), 0, dp(6))
+        }
+        val cb = CheckBox(ctx).apply {
+            isChecked = enabled && id in junkSelected
+            isEnabled = enabled
+            buttonTintList = ColorStateList(checkedStates, intArrayOf(cAccent, cFaint))
+            setOnCheckedChangeListener { _, checked ->
+                if (checked) junkSelected.add(id) else junkSelected.remove(id)
+                updateCleanBtn()
+            }
+        }
+        row.addView(cb)
+        val texts = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(6), 0, dp(10), 0)
+        }
+        texts.addView(tv(title, 15f, if (enabled) cText else cMuted))
+        texts.addView(tv(desc, 12f, cMuted).apply { setPadding(0, dp(2), 0, 0) })
+        row.addView(texts, lp(0, wrap, 1f))
+        if (setup != null) {
+            row.addView(smallButton("Ativar", setup).apply { (layoutParams as LinearLayout.LayoutParams).topMargin = 0 })
+        } else {
+            row.addView(tv(size, 14f, if (enabled) cText else cMuted, fontMedium))
+        }
+        if (enabled) row.setOnClickListener { cb.toggle() }
+        return row
+    }
+
+    private fun selectedJunkBytes(): Long {
+        var total = junkCats.filter { it.id in junkSelected }.sumOf { it.bytes }
+        if ("cache" in junkSelected) total += cacheApps.sumOf { it.cache }
+        return total
+    }
+
+    private fun updateCleanBtn() {
+        if (!::cleanBtn.isInitialized) return
+        val any = junkSelected.any { id -> id == "cache" || junkCats.any { it.id == id && it.count > 0 } }
+        cleanBtn.text = if (any) "Limpar ${fmt(selectedJunkBytes())}" else "Nada selecionado"
+        cleanBtn.alpha = if (any) 1f else 0.4f
+    }
+
+    private fun startAnalysis() {
+        if (analyzing) return
+        analyzing = true
+        analysisTitle = "Analisando…"
+        analysisStatus = "Medindo o cache dos apps"
+        renderAnalysis()
+        Thread {
+            val caches = try {
+                Junk.appCaches(ctx)
+            } catch (e: Exception) {
+                emptyList()
+            }
+            val cats = try {
+                Junk.scan(ctx) { s ->
+                    runOnUiThread {
+                        analysisStatus = s
+                        if (analyzing) renderAnalysis()
+                    }
+                }
+            } catch (e: Exception) {
+                emptyList()
+            }
+            runOnUiThread {
+                cacheApps = caches
+                junkCats = cats
+                analyzing = false
+                analyzed = true
+                junkSelected.clear()
+                cats.filter { it.safe && it.count > 0 }.forEach { junkSelected.add(it.id) }
+                if (CleanerService.isEnabled(ctx) && caches.isNotEmpty()) junkSelected.add("cache")
+                renderAnalysis()
+            }
+        }.start()
+    }
+
+    private fun cleanSelectedJunk() {
+        val cats = junkCats.filter { it.id in junkSelected && it.count > 0 }
+        val doCache = "cache" in junkSelected && CleanerService.isEnabled(ctx) && cacheApps.isNotEmpty()
+        if (cats.isEmpty() && !doCache) {
+            toast("Selecione algo para limpar.")
+            return
+        }
+        val apps = cacheApps.take(40)
+        analyzing = true
+        analysisTitle = "Limpando…"
+        analysisStatus = "Apagando arquivos"
+        renderAnalysis()
+        Thread {
+            val freed = Junk.clean(ctx, cats) + Junk.cleanOwnCache(ctx)
+            AutoClean.addFreed(ctx, freed)
+            runOnUiThread {
+                analyzing = false
+                analyzed = false
+                junkCats = emptyList()
+                cacheApps = emptyList()
+                junkSelected.clear()
+                renderAnalysis()
+                val started = doCache && CleanerService.start(
+                    apps.map { CleanerService.Step(CleanerService.MODE_CACHE, it.pkg, it.label) },
+                    apps.associate { it.pkg to it.cache },
+                    freed,
+                    null
+                )
+                if (!started) showRunSummary(CleanerService.RunResult(0, 0, freed, false))
+            }
+        }.start()
+    }
+
+    private fun showRunSummary(r: CleanerService.RunResult) {
+        val lines = mutableListOf("${fmt(r.freed)} liberados")
+        if (r.cacheCleared > 0) lines.add("Cache limpo em ${r.cacheCleared} ${if (r.cacheCleared == 1) "app" else "apps"}")
+        if (r.stopped > 0) lines.add("${r.stopped} ${if (r.stopped == 1) "app hibernado" else "apps hibernados"}")
+        if (r.cancelled) lines.add("Interrompido antes do fim")
+        val msg = lines.joinToString("\n") { "• $it" } +
+            "\n\nTotal liberado pelo Game Turbo: ${fmt(AutoClean.totalFreed(ctx))}"
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(if (r.cancelled) "Limpeza interrompida" else "Limpeza concluída")
+            .setMessage(msg)
+            .setPositiveButton("OK", null)
+            .show()
+        if (currentTab == 0) showTab(0)
+    }
+
+    private fun openFilesAccess() {
+        openIntents(
+            Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")),
+            Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+        )
+    }
+
+    private fun openUsageAccess() {
+        openIntents(
+            Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:$packageName")),
+            Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
+        )
+    }
+
+    private fun showAssistantSetup() {
+        val msg = "O Assistente usa a Acessibilidade do Android para tocar em \"Limpar cache\" e " +
+            "\"Forçar parada\" em cada app por você, como o CCleaner faz. Ele só age quando você manda " +
+            "limpar ou hibernar.\n\n" +
+            "Como ativar:\n" +
+            "1. Toque em Abrir acessibilidade\n" +
+            "2. Entre em Apps instalados (ou Serviços baixados)\n" +
+            "3. Escolha Game Turbo: Assistente de limpeza e ative\n\n" +
+            "Se o Android avisar que a configuração é restrita: toque em Informações do app, " +
+            "abra o menu ⋮ no canto, escolha Permitir configurações restritas e tente de novo."
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Assistente de limpeza")
+            .setMessage(msg)
+            .setPositiveButton("Abrir acessibilidade") { _, _ ->
+                openIntents(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+            .setNeutralButton("Informações do app") { _, _ ->
+                openIntents(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            }
+            .setNegativeButton("Agora não", null)
+            .show()
+    }
+
+    // ---------------- Limpeza automática ----------------
+
+    private fun buildAutoCard(): View = card().apply {
+        addView(
+            switchRow(
+                "Limpeza automática",
+                "Apaga lixo seguro em segundo plano e avisa quanto liberou",
+                prefs.getBoolean("autoClean", false)
+            ) { v -> setAutoClean(v) }
+        )
+        addView(space(14))
+        addView(segmented(listOf("Diária", "3 dias", "Semanal"), prefs.getInt("autoFreq", 0)) { i ->
+            prefs.edit().putInt("autoFreq", i).apply()
+            if (prefs.getBoolean("autoClean", false)) AutoClean.schedule(ctx)
+        })
+        addView(divider())
+        addView(
+            switchRow(
+                "Incluir instaladores",
+                "Apaga APKs de apps que já estão instalados",
+                prefs.getBoolean("autoApks", true)
+            ) { v -> prefs.edit().putBoolean("autoApks", v).apply() }
+        )
+        addView(divider())
+        val last = prefs.getLong("lastAuto", 0L)
+        addView(
+            infoRow(
+                "Última limpeza",
+                if (last == 0L) "Ainda não rodou"
+                else "${DateUtils.getRelativeTimeSpanString(last)} · ${fmt(prefs.getLong("lastAutoBytes", 0L))}"
+            )
+        )
+        addView(space(10))
+        addView(infoRow("Total liberado", fmt(AutoClean.totalFreed(ctx))))
+        addView(smallButton("Limpar agora") { runAutoNow() })
+    }
+
+    private fun setAutoClean(on: Boolean) {
+        prefs.edit().putBoolean("autoClean", on).apply()
+        if (on) {
+            AutoClean.schedule(ctx)
+            if (!Junk.hasFilesAccess()) {
+                toast("Libere o acesso a todos os arquivos para a limpeza automática funcionar por completo.")
+            }
+            if (Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), reqNotif)
+            }
+        } else {
+            AutoClean.cancel(ctx)
+        }
+    }
+
+    private fun runAutoNow() {
+        toast("Limpando…")
+        Thread {
+            val freed = AutoClean.run(ctx)
+            runOnUiThread {
+                toast("${fmt(freed)} liberados")
+                if (currentTab == 2) showTab(2)
+            }
+        }.start()
+    }
+
+    // ---------------- Hibernar ----------------
+
+    private fun hibernateList(): Set<String> = prefs.getStringSet("hibList", emptySet()) ?: emptySet()
+
+    private fun buildHibernateCard(): View = card().apply {
+        addView(
+            tv(
+                "Fecha apps em segundo plano antes de jogar, liberando memória, processador e internet para o jogo.",
+                13f, cMuted
+            )
+        )
+        addView(divider())
+        val list = hibernateList()
+        addView(
+            settingRow(
+                "Escolher apps",
+                if (list.isEmpty()) "Nenhum app escolhido" else "${list.size} ${if (list.size == 1) "app escolhido" else "apps escolhidos"}"
+            ) { pickHibernateApps() }
+        )
+        addView(divider(4))
+        addView(
+            switchRow(
+                "Hibernar ao abrir um jogo",
+                "Fecha os apps escolhidos antes de cada partida",
+                prefs.getBoolean("hibOnLaunch", false)
+            ) { v ->
+                prefs.edit().putBoolean("hibOnLaunch", v).apply()
+                if (v && !CleanerService.isEnabled(ctx)) showAssistantSetup()
+            }
+        )
+        addView(smallButton("Hibernar agora") { hibernateNow(null, null) })
+    }
+
+    private fun pickHibernateApps() {
+        toast("Carregando apps…")
+        Thread {
+            val apps = Junk.userApps(ctx)
+            runOnUiThread {
+                if (apps.isEmpty()) {
+                    toast("Nenhum app encontrado.")
+                    return@runOnUiThread
+                }
+                val current = hibernateList()
+                val checked = BooleanArray(apps.size) { apps[it].first in current }
+                val labels = Array<CharSequence>(apps.size) { apps[it].second }
+                AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setTitle("Apps para hibernar")
+                    .setMultiChoiceItems(labels, checked) { _, which, isChecked -> checked[which] = isChecked }
+                    .setPositiveButton("Salvar") { _, _ ->
+                        val set = apps.filterIndexed { i, _ -> checked[i] }.map { it.first }.toSet()
+                        prefs.edit().putStringSet("hibList", set).apply()
+                        if (currentTab == 2) showTab(2)
+                    }
+                    .setNegativeButton("Cancelar", null)
+                    .show()
+            }
+        }.start()
+    }
+
+    /** Hiberna os apps escolhidos. Com [next], abre esse app no fim (ex.: o jogo). */
+    private fun hibernateNow(next: Intent?, exclude: String?): Boolean {
+        val steps = CleanerService.hibernateSteps(ctx, exclude)
+        if (steps.isEmpty()) {
+            if (next == null) toast("Escolha os apps para hibernar primeiro.")
+            return false
+        }
+        if (!CleanerService.isEnabled(ctx)) {
+            if (next == null) showAssistantSetup()
+            return false
+        }
+        val ok = CleanerService.start(steps, emptyMap(), 0L, next)
+        if (!ok && next == null) toast("O Assistente ainda está iniciando. Tente de novo em instantes.")
+        return ok
+    }
+
+    // ---------------- Otimização rápida ----------------
+
+    private fun quickOptimize() {
+        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Otimizando")
+            .setMessage("Apagando arquivos temporários…")
+            .setCancelable(false)
+            .show()
+        Thread {
+            var freed = Junk.cleanOwnCache(ctx)
+            if (Junk.hasFilesAccess()) {
+                val includeApks = prefs.getBoolean("autoApks", true)
+                freed += Junk.clean(ctx, Junk.scan(ctx).filter { it.autoSafe || (includeApks && it.id == "apks") })
+            }
+            AutoClean.addFreed(ctx, freed)
+            runOnUiThread { dialog.setMessage("Medindo o cache dos apps…") }
+            val caches = if (CleanerService.isEnabled(ctx)) Junk.appCaches(ctx).take(30) else emptyList()
+            runOnUiThread {
+                dialog.dismiss()
+                val steps = caches.map { CleanerService.Step(CleanerService.MODE_CACHE, it.pkg, it.label) } +
+                    CleanerService.hibernateSteps(ctx, null)
+                val started = steps.isNotEmpty() &&
+                    CleanerService.start(steps, caches.associate { it.pkg to it.cache }, freed, null)
+                if (!started) {
+                    showRunSummary(CleanerService.RunResult(0, 0, freed, false))
+                    if (!CleanerService.isEnabled(ctx) || !Junk.hasFilesAccess()) {
+                        toast("Libere as permissões na aba Limpeza para otimizar ainda mais.")
+                    }
+                }
+            }
+        }.start()
+    }
+
+    // ---------------- Encontrar arquivos ----------------
+
+    private fun renderFinder() {
+        if (!::finderBox.isInitialized) return
+        val col = finderBox
+        col.removeAllViews()
         col.addView(segmented(listOf("Grandes", "Prints", "WhatsApp", "Duplicados"), cleanMode) { i ->
             if (i != cleanMode) {
                 cleanMode = i
                 resetResults()
-                showTab(2)
+                renderFinder()
             }
         })
         if (cleanMode == 0) {
@@ -753,12 +1253,12 @@ class MainActivity : Activity() {
                 if (i != thresholdIdx) {
                     thresholdIdx = i
                     resetResults()
-                    showTab(2)
+                    renderFinder()
                 }
             })
         }
         col.addView(tv(modeDescription(), 13f, cMuted).apply { setPadding(dp(2), dp(14), dp(2), 0) })
-        col.addView(primaryButton(if (scanned) "Analisar novamente" else "Analisar") { startScan() })
+        col.addView(primaryButton(if (scanned) "Procurar novamente" else "Procurar") { startScan() })
 
         resultBox = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -766,7 +1266,6 @@ class MainActivity : Activity() {
         }
         col.addView(resultBox)
         renderResults()
-        return scroll
     }
 
     private fun modeDescription(): String = when (cleanMode) {
@@ -861,7 +1360,7 @@ class MainActivity : Activity() {
                 files.clear()
                 files.addAll(result.take(400))
                 scanned = true
-                if (currentTab == 2) showTab(2)
+                if (currentTab == 2) renderFinder()
             }
         }.start()
     }

@@ -1,20 +1,18 @@
-## Game Turbo v1.0.0, a primeira versão oficial
+## Game Turbo v1.1.0: Limpeza profissional
 
-Baixe o arquivo **GameTurbo-v1.0.0.apk** abaixo e instale. Precisa de Android 11 ou mais novo.
+Baixe o arquivo **GameTurbo-v1.1.0.apk** abaixo e instale por cima da versão anterior. Precisa de Android 11 ou mais novo.
 
-### Novidades da v1.0.0
-- **Boas-vindas:** uma apresentação em três passos que já pede as permissões necessárias
-- **Bloco no painel rápido:** liga e desliga o Modo Jogo pela barra de notificações
-- **Atalhos na tela inicial:** segure um jogo e escolha "Criar atalho". O jogo abre já com o Modo Jogo
-- **Sobre:** explica o que o app faz de verdade e mostra quantos jogos você abriu por ele
-- Tela de abertura (splash) e ícone que acompanha o tema do sistema (Android 13+)
-- APK de lançamento otimizado, sem modo de depuração
+### Novidades
+- **Análise completa:** encontra cache dos apps, temporários e logs, miniaturas, instaladores já usados, restos de apps desinstalados, pastas vazias, lixeira e downloads antigos, mostrando quanto cada item ocupa
+- **Assistente de limpeza:** limpa o cache de cada app sozinho, tocando em "Limpar cache" por você como o CCleaner, com uma tela de progresso e botão de cancelar
+- **Limpeza automática:** roda em segundo plano (diária, a cada 3 dias ou semanal) só com o que é seguro e avisa por notificação quanto liberou
+- **Hibernar apps:** fecha os apps escolhidos (forçar parada) para liberar memória, processador e internet. Pode rodar sozinho antes de cada jogo
+- **Otimização rápida:** um botão no Painel que limpa lixo, cache e hiberna apps de uma vez
+- Contador de quanto o Game Turbo já liberou no total
 
-### Tudo o que o Game Turbo faz
-- **Painel:** medidores de RAM, armazenamento e bateria, temperatura com o status térmico do sistema e informações do aparelho
-- **Modo Jogo:** liga o Não Perturbe, mostra há quanto tempo está ativo e tem a opção de bloquear chamadas
-- **Jogos:** grade com busca, mostra primeiro os jogados recentemente e tem opções ao segurar o ícone
-- **Limpeza:** procura arquivos grandes, prints, mídia do WhatsApp e duplicados, com miniaturas
-- **Ferramentas:** teste de ping (Cloudflare, Google, AWS São Paulo) e atalhos do sistema
+### Permissões novas (todas opcionais)
+- **Todos os arquivos:** para achar temporários, miniaturas, APKs e restos
+- **Acesso ao uso:** para medir o cache de cada app
+- **Acessibilidade (Assistente de limpeza):** para tocar em "Limpar cache" e "Forçar parada" por você. Se o Android disser que a configuração é restrita, abra Informações do app › menu ⋮ › Permitir configurações restritas
 
 Sem anúncios e sem coleta de dados.

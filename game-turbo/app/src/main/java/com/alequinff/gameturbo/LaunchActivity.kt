@@ -20,6 +20,13 @@ class LaunchActivity : Activity() {
         if (GameMode.autoMode(this) && GameMode.set(this, true)) {
             Toast.makeText(this, "Modo Jogo ativado", Toast.LENGTH_SHORT).show()
         }
+        if (GameMode.prefs(this).getBoolean("hibOnLaunch", false) && CleanerService.isEnabled(this)) {
+            val steps = CleanerService.hibernateSteps(this, pkg)
+            if (steps.isNotEmpty() && CleanerService.start(steps, emptyMap(), 0L, launch)) {
+                finish()
+                return
+            }
+        }
         startActivity(launch)
         finish()
     }

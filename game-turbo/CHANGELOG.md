@@ -1,5 +1,12 @@
 # Histórico de versões
 
+## v1.1.0: limpeza profissional
+- Análise completa (cache, temporários, miniaturas, APKs, restos, pastas vazias, lixeira, downloads antigos)
+- Assistente de limpeza por acessibilidade (limpa o cache app por app, com progresso)
+- Limpeza automática agendada com notificação
+- Hibernar apps (forçar parada), inclusive antes de cada jogo
+- Otimização rápida no Painel
+
 ## v1.0.0: primeira versão oficial
 - Boas-vindas com permissões
 - Bloco "Modo Jogo" no painel rápido
