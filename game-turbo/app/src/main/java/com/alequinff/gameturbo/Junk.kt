@@ -8,7 +8,10 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
+import android.net.Uri
 import android.os.Environment
+import android.os.StatFs
+import android.provider.MediaStore
 import android.os.Process
 import android.os.storage.StorageManager
 import java.io.File
@@ -36,6 +39,10 @@ class JunkCategory(
 }
 
 data class AppCache(val pkg: String, val label: String, val cache: Long)
+
+data class StorageMap(val total: Long, val free: Long, val parts: List<Pair<String, Long>>)
+
+data class ForgottenApp(val pkg: String, val label: String, val lastUsed: Long, val size: Long)
 
 object Junk {
 
@@ -271,5 +278,110 @@ object Junk {
             .map { Triple(it.packageName, it.loadLabel(pm).toString(), recent[it.packageName] ?: 0L) }
             .sortedWith(compareByDescending<Triple<String, String, Long>> { it.third }.thenBy { it.second.lowercase() })
             .map { it.first to it.second }
+    }
+
+    // ------------------------------------------------------------------
+    // Mapa do armazenamento
+    // ------------------------------------------------------------------
+
+    fun storageMap(c: Context): StorageMap {
+        val st = StatFs(Environment.getDataDirectory().path)
+        val total = st.totalBytes
+        val free = st.availableBytes
+        val used = total - free
+        var images = 0L
+        var videos = 0L
+        var audio = 0L
+        var apps = 0L
+        var known = false
+        if (hasUsageAccess(c)) {
+            try {
+                val ssm = c.getSystemService(StorageStatsManager::class.java)
+                val user = Process.myUserHandle()
+                val ext = ssm.queryExternalStatsForUser(StorageManager.UUID_DEFAULT, user)
+                images = ext.imageBytes
+                videos = ext.videoBytes
+                audio = ext.audioBytes
+                val us = ssm.queryStatsForUser(StorageManager.UUID_DEFAULT, user)
+                apps = us.appBytes + us.dataBytes
+                known = true
+            } catch (e: Exception) {
+                // cai para a contagem pela galeria
+            }
+        }
+        if (!known) {
+            images = mediaSum(c, MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
+            videos = mediaSum(c, MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
+            audio = mediaSum(c, MediaStore.Audio.Media.EXTERNAL_CONTENT_URI)
+        }
+        val other = maxOf(0L, used - images - videos - audio - apps)
+        val parts = listOf(
+            "Apps" to apps,
+            "Fotos" to images,
+            "Vídeos" to videos,
+            "Áudio" to audio,
+            "Sistema e outros" to other
+        ).filter { it.second > 0 }
+        return StorageMap(total, free, parts)
+    }
+
+    private fun mediaSum(c: Context, uri: Uri): Long {
+        var sum = 0L
+        try {
+            c.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.SIZE), null, null, null)?.use { cur ->
+                val i = cur.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
+                while (cur.moveToNext()) sum += cur.getLong(i)
+            }
+        } catch (e: Exception) {
+            // sem permissão
+        }
+        return sum
+    }
+
+    // ------------------------------------------------------------------
+    // Apps esquecidos
+    // ------------------------------------------------------------------
+
+    @Suppress("DEPRECATION")
+    fun forgottenApps(c: Context, days: Int = 30): List<ForgottenApp> {
+        if (!hasUsageAccess(c)) return emptyList()
+        val pm = c.packageManager
+        val day = 24L * 3600 * 1000
+        val now = System.currentTimeMillis()
+        val limit = now - days * day
+        val usage = try {
+            c.getSystemService(UsageStatsManager::class.java).queryAndAggregateUsageStats(now - 365L * day, now)
+        } catch (e: Exception) {
+            emptyMap()
+        }
+        val ssm = c.getSystemService(StorageStatsManager::class.java)
+        val user = Process.myUserHandle()
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        return pm.queryIntentActivities(intent, 0)
+            .map { it.activityInfo.applicationInfo }
+            .distinctBy { it.packageName }
+            .filter { ai ->
+                val system = (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                val updated = (ai.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+                ai.packageName != c.packageName && (!system || updated)
+            }
+            .mapNotNull { ai ->
+                val installed = try {
+                    pm.getPackageInfo(ai.packageName, 0).firstInstallTime
+                } catch (e: Exception) {
+                    return@mapNotNull null
+                }
+                if (installed > limit) return@mapNotNull null
+                val last = usage[ai.packageName]?.lastTimeUsed ?: 0L
+                if (last > limit) return@mapNotNull null
+                val size = try {
+                    val s = ssm.queryStatsForPackage(StorageManager.UUID_DEFAULT, ai.packageName, user)
+                    s.appBytes + s.dataBytes
+                } catch (e: Exception) {
+                    0L
+                }
+                ForgottenApp(ai.packageName, ai.loadLabel(pm).toString(), last, size)
+            }
+            .sortedByDescending { it.size }
     }
 }

@@ -1,5 +1,13 @@
 # Histórico de versões
 
+## v1.3.0: painel no jogo, widget e limpeza mais inteligente
+- Painel flutuante durante o jogo (temperatura, bateria, ping, hora)
+- Widget na tela inicial com Otimizar e Modo Jogo
+- Mapa do armazenamento por tipo
+- Apps esquecidos (mais de 30 dias sem uso) com desinstalar
+- Duplicados conferidos pelo conteúdo
+- Cor de destaque personalizável
+
 ## v1.2.0: jogos no automático
 - Detecção automática de jogos (liga e desliga o Modo Jogo)
 - Perfil por jogo (Não Perturbe, hibernar, volume)

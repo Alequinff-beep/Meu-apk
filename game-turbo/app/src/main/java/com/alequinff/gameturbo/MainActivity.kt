@@ -6,6 +6,7 @@ import android.app.ActivityManager
 import android.app.AlertDialog
 import android.app.DownloadManager
 import android.app.StatusBarManager
+import android.appwidget.AppWidgetManager
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -60,6 +61,8 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import java.io.File
+import java.io.InputStream
+import java.security.MessageDigest
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -98,7 +101,7 @@ class MainActivity : Activity() {
     private val cText = Color.parseColor("#F4F4F5")
     private val cMuted = Color.parseColor("#8B8B94")
     private val cFaint = Color.parseColor("#5A5A64")
-    private val cAccent = Color.parseColor("#9B87F5")
+    private var cAccent = Color.parseColor("#9B87F5")
     private val cGood = Color.parseColor("#4ADE80")
     private val cWarn = Color.parseColor("#FBBF24")
     private val cBad = Color.parseColor("#F87171")
@@ -171,6 +174,13 @@ class MainActivity : Activity() {
     private lateinit var cleanBtn: TextView
     private val reqNotif = 12
 
+    // Mapa e apps esquecidos
+    private var storageMap: StorageMap? = null
+    private lateinit var storageBox: LinearLayout
+    private var forgotten: List<ForgottenApp>? = null
+    private var forgottenLoading = false
+    private lateinit var forgottenBox: LinearLayout
+
     // ---------------- Ferramentas ----------------
     private val pingServers = listOf(
         Triple("Cloudflare", "1.1.1.1", 443),
@@ -200,6 +210,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        cAccent = GameMode.accent(this)
 
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -252,6 +263,10 @@ class MainActivity : Activity() {
         if (prefs.getBoolean("onboarded", false)) checkUpdates(false)
         if (prefs.getBoolean("onboarded", false)) {
             showTab(if (intent?.getBooleanExtra("openClean", false) == true) 2 else 0)
+            if (intent?.getBooleanExtra("quickOptimize", false) == true) {
+                intent?.removeExtra("quickOptimize")
+                quickOptimize()
+            }
         } else {
             showOnboarding(0)
         }
@@ -261,6 +276,11 @@ class MainActivity : Activity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (onboardingStep < 0 && intent.getBooleanExtra("openClean", false)) showTab(2)
+        if (onboardingStep < 0 && intent.getBooleanExtra("quickOptimize", false)) {
+            intent.removeExtra("quickOptimize")
+            showTab(0)
+            quickOptimize()
+        }
     }
 
     override fun onResume() {
@@ -271,8 +291,10 @@ class MainActivity : Activity() {
         }
         syncGameModeState()
         if (currentTab == 0) startRefresh()
+        forgotten = forgotten?.filter { isInstalled(it.pkg) }
         if (currentTab == 2 && !analyzing) showTab(2)
         CleanerService.takeResult()?.let { showRunSummary(it) }
+        TurboWidget.refreshAll(ctx)
     }
 
     override fun onDestroy() {
@@ -402,6 +424,17 @@ class MainActivity : Activity() {
                     prefs.getBoolean("autoDetect", false)
                 ) { v ->
                     prefs.edit().putBoolean("autoDetect", v).apply()
+                    if (v && !CleanerService.isEnabled(ctx)) showAssistantSetup()
+                }
+            )
+            addView(divider())
+            addView(
+                switchRow(
+                    "Painel flutuante no jogo",
+                    "Temperatura, bateria, ping e hora por cima da partida. Arraste para mover.",
+                    prefs.getBoolean("hud", false)
+                ) { v ->
+                    prefs.edit().putBoolean("hud", v).apply()
                     if (v && !CleanerService.isEnabled(ctx)) showAssistantSetup()
                 }
             )
@@ -847,6 +880,13 @@ class MainActivity : Activity() {
             col.addView(space(12))
         }
 
+        // Mapa do armazenamento
+        storageBox = card()
+        col.addView(storageBox)
+        renderStorageMap()
+        loadStorageMap()
+        col.addView(space(12))
+
         // Análise
         analysisBox = card()
         col.addView(analysisBox)
@@ -859,6 +899,12 @@ class MainActivity : Activity() {
         // Hibernar
         col.addView(section("Hibernar apps"))
         col.addView(buildHibernateCard())
+
+        // Apps esquecidos
+        col.addView(section("Apps esquecidos"))
+        forgottenBox = card()
+        col.addView(forgottenBox)
+        renderForgotten()
 
         // Arquivos
         col.addView(section("Encontrar arquivos"))
@@ -1324,7 +1370,7 @@ class MainActivity : Activity() {
         0 -> "Fotos, vídeos e áudios maiores que ${thresholds[thresholdIdx]} MB."
         1 -> "Capturas e gravações de tela acumuladas."
         2 -> "Fotos, vídeos e áudios recebidos no WhatsApp."
-        else -> "Arquivos com exatamente o mesmo tamanho. O mais antigo de cada grupo fica marcado como original."
+        else -> "Arquivos com conteúdo idêntico, conferido arquivo por arquivo. O mais antigo de cada grupo fica marcado como original."
     }
 
     private fun resetResults() {
@@ -1459,6 +1505,10 @@ class MainActivity : Activity() {
         all.groupBy { it.size }
             .values
             .filter { it.size > 1 }
+            .flatMap { sameSize ->
+                // Confere o conteúdo: só junta arquivos com a mesma impressão digital
+                sameSize.groupBy { quickHash(it.uri, it.size) ?: it.uri.toString() }.values.filter { it.size > 1 }
+            }
             .sortedByDescending { it.first().size * (it.size - 1) }
             .forEach { grp ->
                 grp.sortedBy { it.date }.forEachIndexed { i, f ->
@@ -1709,6 +1759,17 @@ class MainActivity : Activity() {
             addView(settingRow("Testar o Assistente", "Limpa o cache do próprio Game Turbo para ver se funciona") { testAssistant() })
             addView(divider(4))
             addView(settingRow("Relatório do Assistente", "Veja e copie onde ele falhou no seu celular") { showAssistantReport() })
+        })
+
+        col.addView(section("Aparência"))
+        col.addView(card().apply {
+            addView(tv("Cor de destaque", 15f, cText))
+            addView(tv(GameMode.ACCENT_NAMES.getOrElse(prefs.getInt("accent", 0)) { "Lilás" }, 12.5f, cMuted).apply {
+                setPadding(0, dp(2), 0, 0)
+            })
+            addView(accentPicker())
+            addView(divider())
+            addView(settingRow("Widget na tela inicial", "Números do celular, Otimizar e Modo Jogo") { addWidget() })
         })
 
         col.addView(section("Game Turbo"))
@@ -2220,6 +2281,237 @@ class MainActivity : Activity() {
             .setNeutralButton("Apagar") { _, _ -> prefs.edit().remove("a11yLog").apply() }
             .setNegativeButton("Fechar", null)
             .show()
+    }
+
+    // =====================================================================
+    // Mapa do armazenamento e apps esquecidos
+    // =====================================================================
+
+    private fun partColor(label: String): Int = when (label) {
+        "Apps" -> cAccent
+        "Fotos" -> Color.parseColor("#60A5FA")
+        "Vídeos" -> Color.parseColor("#F472B6")
+        "Áudio" -> Color.parseColor("#FBBF24")
+        else -> Color.parseColor("#5A5A64")
+    }
+
+    private fun loadStorageMap() {
+        Thread {
+            val m = try {
+                Junk.storageMap(ctx)
+            } catch (e: Exception) {
+                null
+            }
+            runOnUiThread {
+                storageMap = m
+                renderStorageMap()
+            }
+        }.start()
+    }
+
+    private fun renderStorageMap() {
+        if (!::storageBox.isInitialized) return
+        val box = storageBox
+        box.removeAllViews()
+        val m = storageMap
+        if (m == null) {
+            box.addView(tv("Armazenamento", 13f, cMuted, fontMedium))
+            box.addView(tv("Medindo…", 18f, cText).apply { setPadding(0, dp(4), 0, 0) })
+            return
+        }
+        val used = m.total - m.free
+        val head = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.BOTTOM
+        }
+        head.addView(tv("${fmt(used)} usados", 20f, cText, fontMedium), lp(0, wrap, 1f))
+        head.addView(tv("${fmt(m.free)} livres", 13f, cMuted))
+        box.addView(head)
+        val bar = StorageBarView(ctx).apply {
+            setParts(m.parts.map { (it.second.toFloat() / m.total.coerceAtLeast(1L)) to partColor(it.first) }, cTrack)
+        }
+        box.addView(bar, lp(match, dp(12)).apply {
+            topMargin = dp(14)
+            bottomMargin = dp(8)
+        })
+        for ((label, bytes) in m.parts) {
+            val row = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(6), 0, dp(6))
+            }
+            row.addView(View(ctx).apply { background = surface(5, partColor(label), null) }, lp(dp(9), dp(9)))
+            row.addView(tv(label, 14f, cMuted).apply { setPadding(dp(12), 0, 0, 0) }, lp(0, wrap, 1f))
+            row.addView(tv(fmt(bytes), 14f, cText, fontMedium))
+            box.addView(row)
+        }
+        if (!Junk.hasUsageAccess(ctx)) {
+            box.addView(
+                tv("Libere o acesso ao uso para ver quanto os apps ocupam.", 12f, cFaint)
+                    .apply { setPadding(0, dp(8), 0, 0) }
+            )
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun isInstalled(pkg: String): Boolean = try {
+        packageManager.getPackageInfo(pkg, 0)
+        true
+    } catch (e: Exception) {
+        false
+    }
+
+    private fun loadForgotten() {
+        if (forgottenLoading) return
+        forgottenLoading = true
+        renderForgotten()
+        Thread {
+            val list = try {
+                Junk.forgottenApps(ctx)
+            } catch (e: Exception) {
+                emptyList()
+            }
+            runOnUiThread {
+                forgotten = list
+                forgottenLoading = false
+                renderForgotten()
+            }
+        }.start()
+    }
+
+    private fun renderForgotten() {
+        if (!::forgottenBox.isInitialized) return
+        val box = forgottenBox
+        box.removeAllViews()
+        if (!Junk.hasUsageAccess(ctx)) {
+            box.addView(
+                permissionRow("Acesso ao uso", "Necessário para saber quais apps você não abre", false) {
+                    openUsageAccess()
+                }
+            )
+            return
+        }
+        val list = forgotten
+        when {
+            forgottenLoading -> box.addView(tv("Procurando…", 15f, cMuted))
+            list == null -> {
+                box.addView(tv("Apps que você não abre há mais de 30 dias e quanto espaço ocupam.", 13f, cMuted))
+                box.addView(primaryButton("Procurar apps esquecidos") { loadForgotten() })
+            }
+            list.isEmpty() -> box.addView(tv("Nenhum app esquecido. Você usa tudo o que tem.", 14f, cGood))
+            else -> {
+                box.addView(tv(fmt(list.sumOf { it.size }), 24f, cText, fontMedium))
+                box.addView(tv("em ${list.size} ${if (list.size == 1) "app" else "apps"} sem uso há mais de 30 dias", 12f, cMuted))
+                box.addView(divider())
+                val day = 24L * 3600 * 1000
+                val now = System.currentTimeMillis()
+                for (app in list.take(40)) {
+                    val row = LinearLayout(ctx).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(0, dp(6), 0, dp(6))
+                    }
+                    val icon = try {
+                        packageManager.getApplicationIcon(app.pkg)
+                    } catch (e: Exception) {
+                        null
+                    }
+                    row.addView(ImageView(ctx).apply { if (icon != null) setImageDrawable(icon) }, lp(dp(40), dp(40)))
+                    val texts = LinearLayout(ctx).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(dp(12), 0, dp(10), 0)
+                    }
+                    texts.addView(tv(app.label, 15f, cText).apply {
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                    })
+                    val days = if (app.lastUsed > 0) (now - app.lastUsed) / day else -1L
+                    val usedText = if (days in 0L..365L) "Sem uso há $days dias" else "Sem uso registrado"
+                    texts.addView(tv("$usedText · ${fmt(app.size)}", 12f, cMuted).apply { setPadding(0, dp(2), 0, 0) })
+                    row.addView(texts, lp(0, wrap, 1f))
+                    row.addView(smallButton("Desinstalar") {
+                        openIntents(Intent(Intent.ACTION_DELETE, Uri.parse("package:${app.pkg}")))
+                    }.apply { (layoutParams as LinearLayout.LayoutParams).topMargin = 0 })
+                    box.addView(row)
+                }
+            }
+        }
+    }
+
+    // =====================================================================
+    // Aparência e widget
+    // =====================================================================
+
+    private fun accentPicker(): View {
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(12), 0, dp(4))
+        }
+        val current = prefs.getInt("accent", 0)
+        GameMode.ACCENTS.forEachIndexed { i, hex ->
+            val color = Color.parseColor(hex)
+            val dot = View(ctx).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(color)
+                    if (i == current) setStroke(dp(3), cText)
+                }
+                contentDescription = GameMode.ACCENT_NAMES[i]
+                setOnClickListener {
+                    if (i != current) {
+                        prefs.edit().putInt("accent", i).apply()
+                        recreate()
+                    }
+                }
+            }
+            row.addView(dot, lp(dp(34), dp(34)).apply { marginEnd = dp(12) })
+        }
+        return row
+    }
+
+    private fun addWidget() {
+        val m = AppWidgetManager.getInstance(this)
+        if (m != null && m.isRequestPinAppWidgetSupported) {
+            m.requestPinAppWidget(ComponentName(this, TurboWidget::class.java), null, null)
+        } else {
+            toast("Segure um espaço vazio da tela inicial › Widgets › Game Turbo.")
+        }
+    }
+
+    private fun readFully(ins: InputStream, buf: ByteArray, max: Int): Int {
+        var off = 0
+        while (off < max) {
+            val n = ins.read(buf, off, max - off)
+            if (n < 0) break
+            off += n
+        }
+        return off
+    }
+
+    /** Impressão digital rápida: início e fim do arquivo. */
+    private fun quickHash(uri: Uri, size: Long): String? = try {
+        contentResolver.openInputStream(uri)?.use { ins ->
+            val md = MessageDigest.getInstance("MD5")
+            val chunk = 65536
+            val buf = ByteArray(chunk)
+            val head = readFully(ins, buf, chunk)
+            md.update(buf, 0, head)
+            val tailStart = size - chunk
+            if (tailStart > head) {
+                var toSkip = tailStart - head
+                while (toSkip > 0) {
+                    val sk = ins.skip(toSkip)
+                    if (sk <= 0) break
+                    toSkip -= sk
+                }
+                val tail = readFully(ins, buf, chunk)
+                md.update(buf, 0, tail)
+            }
+            md.digest().joinToString("") { "%02x".format(it) }
+        }
+    } catch (e: Exception) {
+        null
     }
 
     // =====================================================================

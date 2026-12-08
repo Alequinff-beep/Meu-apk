@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
+import android.graphics.Color
 import android.media.AudioManager
 import android.service.quicksettings.TileService
 
@@ -89,7 +90,18 @@ object GameMode {
         } catch (e: Exception) {
             // bloco não adicionado
         }
+        TurboWidget.refreshAll(c)
     }
+
+    // ------------------------------------------------------------------
+    // Cor de destaque
+    // ------------------------------------------------------------------
+
+    val ACCENTS = listOf("#9B87F5", "#60A5FA", "#4ADE80", "#FB923C", "#F472B6", "#22D3EE")
+    val ACCENT_NAMES = listOf("Lilás", "Azul", "Verde", "Laranja", "Rosa", "Ciano")
+
+    fun accent(c: Context): Int =
+        Color.parseColor(ACCENTS.getOrElse(prefs(c).getInt("accent", 0)) { ACCENTS[0] })
 
     // ------------------------------------------------------------------
     // Jogos e perfis

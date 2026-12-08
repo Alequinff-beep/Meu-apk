@@ -1,13 +1,13 @@
-## Game Turbo v1.2.0: jogos no automático
+## Game Turbo v1.3.0: painel no jogo, widget e limpeza mais inteligente
 
-Baixe o arquivo **GameTurbo-v1.2.0.apk** abaixo e instale por cima da versão anterior. Precisa de Android 11 ou mais novo.
+Se você já tem a v1.2.0, o próprio app avisa e instala esta versão. Também dá para baixar o arquivo **GameTurbo-v1.3.0.apk** abaixo.
 
 ### Novidades
-- **Detectar jogos automaticamente:** o Modo Jogo liga quando você abre qualquer jogo, mesmo pela tela inicial, e desliga quando você sai (precisa do Assistente de limpeza ativo)
-- **Perfil por jogo:** cada jogo tem seu próprio Não Perturbe (só notificações, tudo ou desligado), a opção de hibernar apps antes e o volume do jogo. O volume volta ao normal quando você sai
-- **Tempo jogado:** o Game Turbo conta quanto tempo você jogou cada jogo (aparece ao segurar o ícone)
-- **Atualização pelo app:** o Game Turbo avisa quando sai uma versão nova, mostra as novidades e baixa e instala sem sair do app
-- **Testar o Assistente:** confere se a limpeza de cache funciona no seu celular
-- **Relatório do Assistente:** registra onde ele falhou e quais botões estavam na tela, para ajustar o app ao seu aparelho. Dá para copiar com um toque
+- **Painel flutuante no jogo:** mostra temperatura, bateria, ping e hora por cima da partida, com cores de alerta. Arraste para onde quiser (ative no Painel › Modo Jogo, usa o Assistente)
+- **Widget na tela inicial:** temperatura, memória, bateria e espaço livre, com os botões Otimizar e Modo Jogo
+- **Mapa do armazenamento:** um gráfico mostra quanto ocupam apps, fotos, vídeos, áudio e o sistema
+- **Apps esquecidos:** lista os apps que você não abre há mais de 30 dias, com o espaço de cada um e o botão de desinstalar
+- **Duplicados de verdade:** agora o conteúdo dos arquivos é conferido, não só o tamanho
+- **Cor de destaque:** escolha entre lilás, azul, verde, laranja, rosa e ciano em Ferramentas › Aparência
 
 Sem anúncios e sem coleta de dados.

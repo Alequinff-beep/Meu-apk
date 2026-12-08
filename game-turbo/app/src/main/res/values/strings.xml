@@ -2,4 +2,5 @@
 <resources>
     <string name="a11y_summary">Limpa o cache e hiberna apps por você</string>
     <string name="a11y_description">O Assistente de limpeza do Game Turbo abre a tela de cada app e toca em \"Limpar cache\" ou \"Forçar parada\" por você, como o CCleaner faz. Ele só age quando você pede uma limpeza ou hibernação e não coleta nenhum dado.</string>
+    <string name="widget_description">Temperatura, memória, bateria, Otimizar e Modo Jogo</string>
 </resources>

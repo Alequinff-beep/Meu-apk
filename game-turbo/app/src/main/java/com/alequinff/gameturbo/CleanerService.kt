@@ -4,16 +4,19 @@ import android.accessibilityservice.AccessibilityService
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
@@ -22,6 +25,9 @@ import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
 
 /**
  * Assistente de limpeza: usa a Acessibilidade para abrir a tela de cada app
@@ -139,6 +145,8 @@ class CleanerService : AccessibilityService() {
         if (event == null || running) return
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
+        // Janelas do próprio Game Turbo que não são telas (painel flutuante, avisos) não contam
+        if (pkg == packageName && event.className?.toString()?.endsWith("Activity") != true) return
         onForeground(pkg)
     }
 
@@ -152,6 +160,7 @@ class CleanerService : AccessibilityService() {
         val f = foreground
         if (!running && f != null && !GameMode.isGame(this, f)) {
             if (GameMode.prefs(this).getString("sessionPkg", null) != null) GameMode.exitGame(this)
+            hideHud()
         }
     }
 
@@ -164,8 +173,14 @@ class CleanerService : AccessibilityService() {
     }
 
     private fun onForeground(pkg: String) {
+        if (ignored(pkg)) return
+        detectGame(pkg)
+        syncHud(pkg)
+    }
+
+    private fun detectGame(pkg: String) {
         val p = GameMode.prefs(this)
-        if (!p.getBoolean("autoDetect", false) || ignored(pkg)) return
+        if (!p.getBoolean("autoDetect", false)) return
         foreground = pkg
         handler.removeCallbacks(exitCheck)
         val session = p.getString("sessionPkg", null)
@@ -188,12 +203,14 @@ class CleanerService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onUnbind(intent: Intent?): Boolean {
+        hideHud()
         if (running) finishRun(true)
         instance = null
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
+        hideHud()
         if (running) finishRun(true)
         instance = null
         super.onDestroy()
@@ -213,6 +230,7 @@ class CleanerService : AccessibilityService() {
         okStop = 0
         freed = 0L
         running = true
+        hideHud()
         showOverlay()
         openCurrent()
     }
@@ -449,6 +467,204 @@ class CleanerService : AccessibilityService() {
     }
 
     // ------------------------------------------------------------------
+    // Painel flutuante durante o jogo
+    // ------------------------------------------------------------------
+
+    private var hud: LinearLayout? = null
+    private var hudParams: WindowManager.LayoutParams? = null
+    private var hudTemp: TextView? = null
+    private var hudBat: TextView? = null
+    private var hudPing: TextView? = null
+    private var hudClock: TextView? = null
+
+    @Volatile
+    private var hudPingMs = -1L
+
+    @Volatile
+    private var hudGen = 0
+
+    private val hudTick = object : Runnable {
+        override fun run() {
+            handler.removeCallbacks(this)
+            if (hud == null) return
+            updateHud()
+            handler.postDelayed(this, 2000)
+        }
+    }
+
+    private fun syncHud(pkg: String) {
+        val p = GameMode.prefs(this)
+        val want = p.getBoolean("hud", false) && !running && p.getString("sessionPkg", null) == pkg
+        if (want) showHud() else hideHud()
+    }
+
+    private fun showHud() {
+        if (hud != null) return
+        try {
+            val wm = getSystemService(WindowManager::class.java)
+            val p = GameMode.prefs(this)
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#D90A0A0B"))
+                    cornerRadius = dp(14).toFloat()
+                    setStroke(1, Color.parseColor("#33FFFFFF"))
+                }
+                setPadding(dp(8), dp(6), dp(8), dp(6))
+            }
+            fun item(): TextView = TextView(this).apply {
+                textSize = 11f
+                setTextColor(Color.parseColor("#F4F4F5"))
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setPadding(dp(5), 0, dp(5), 0)
+            }
+            val t = item()
+            val b = item()
+            val pg = item()
+            val ck = item()
+            box.addView(t)
+            box.addView(b)
+            box.addView(pg)
+            box.addView(ck)
+
+            val lp = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                x = p.getInt("hudX", dp(12))
+                y = p.getInt("hudY", dp(40))
+            }
+
+            var downX = 0f
+            var downY = 0f
+            var startX = 0
+            var startY = 0
+            box.setOnTouchListener { v, e ->
+                when (e.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downX = e.rawX
+                        downY = e.rawY
+                        startX = lp.x
+                        startY = lp.y
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        lp.x = startX + (e.rawX - downX).toInt()
+                        lp.y = startY + (e.rawY - downY).toInt()
+                        try {
+                            wm.updateViewLayout(v, lp)
+                        } catch (ex: Exception) {
+                            // painel removido
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        p.edit().putInt("hudX", lp.x).putInt("hudY", lp.y).apply()
+                        true
+                    }
+                    else -> false
+                }
+            }
+
+            wm.addView(box, lp)
+            hud = box
+            hudParams = lp
+            hudTemp = t
+            hudBat = b
+            hudPing = pg
+            hudClock = ck
+            startHudPing()
+            handler.post(hudTick)
+        } catch (e: Exception) {
+            hud = null
+        }
+    }
+
+    private fun startHudPing() {
+        val gen = ++hudGen
+        hudPingMs = -1L
+        Thread {
+            val addr = try {
+                InetAddress.getByName("1.1.1.1")
+            } catch (e: Exception) {
+                null
+            }
+            while (gen == hudGen) {
+                hudPingMs = if (addr == null) -1L else try {
+                    val t0 = System.nanoTime()
+                    Socket().use { it.connect(InetSocketAddress(addr, 443), 1500) }
+                    (System.nanoTime() - t0) / 1_000_000
+                } catch (e: Exception) {
+                    -1L
+                }
+                try {
+                    Thread.sleep(4000)
+                } catch (e: InterruptedException) {
+                    break
+                }
+            }
+        }.start()
+    }
+
+    private fun updateHud() {
+        val b = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        if (b != null) {
+            val level = b.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+            val scale = b.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+            val pct = if (level >= 0 && scale > 0) level * 100 / scale else 0
+            val temp = b.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10f
+            hudTemp?.text = String.format("%.0f°C", temp)
+            hudTemp?.setTextColor(
+                Color.parseColor(
+                    when {
+                        temp >= 42f -> "#F87171"
+                        temp >= 38f -> "#FBBF24"
+                        else -> "#4ADE80"
+                    }
+                )
+            )
+            hudBat?.text = "$pct%"
+        }
+        val ms = hudPingMs
+        hudPing?.text = if (ms < 0) "— ms" else "$ms ms"
+        hudPing?.setTextColor(
+            Color.parseColor(
+                when {
+                    ms < 0 -> "#8B8B94"
+                    ms < 80 -> "#4ADE80"
+                    ms < 150 -> "#FBBF24"
+                    else -> "#F87171"
+                }
+            )
+        )
+        hudClock?.text = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
+    }
+
+    private fun hideHud() {
+        hudGen++
+        handler.removeCallbacks(hudTick)
+        val v = hud ?: return
+        try {
+            getSystemService(WindowManager::class.java).removeView(v)
+        } catch (e: Exception) {
+            // já removido
+        }
+        hud = null
+        hudParams = null
+        hudTemp = null
+        hudBat = null
+        hudPing = null
+        hudClock = null
+    }
+
+    // ------------------------------------------------------------------
     // Tela de progresso por cima de tudo
     // ------------------------------------------------------------------
 
@@ -478,7 +694,7 @@ class CleanerService : AccessibilityService() {
                 setPadding(0, dp(8), 0, dp(24))
             }
             val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-                progressTintList = ColorStateList.valueOf(Color.parseColor("#9B87F5"))
+                progressTintList = ColorStateList.valueOf(GameMode.accent(this@CleanerService))
                 progressBackgroundTintList = ColorStateList.valueOf(Color.parseColor("#26262D"))
             }
             val cancel = TextView(this).apply {
