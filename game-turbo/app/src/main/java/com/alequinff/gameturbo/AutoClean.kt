@@ -14,6 +14,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.text.format.Formatter
+import org.json.JSONArray
+import org.json.JSONObject
 
 /** Limpeza automática em segundo plano (JobScheduler). */
 object AutoClean {
@@ -51,10 +53,40 @@ object AutoClean {
 
     fun totalFreed(c: Context): Long = prefs(c).getLong("totalFreed", 0L)
 
-    fun addFreed(c: Context, bytes: Long) {
+    fun addFreed(c: Context, bytes: Long, label: String = "Limpeza") {
         if (bytes <= 0) return
         val p = prefs(c)
         p.edit().putLong("totalFreed", p.getLong("totalFreed", 0L) + bytes).apply()
+        logHistory(c, label, bytes)
+    }
+
+    @Synchronized
+    private fun logHistory(c: Context, label: String, bytes: Long) {
+        val p = prefs(c)
+        val old = try {
+            JSONArray(p.getString("history", "[]"))
+        } catch (e: Exception) {
+            JSONArray()
+        }
+        val out = JSONArray()
+        out.put(JSONObject().put("t", System.currentTimeMillis()).put("l", label).put("b", bytes))
+        for (i in 0 until minOf(old.length(), 49)) out.put(old.get(i))
+        p.edit().putString("history", out.toString()).apply()
+    }
+
+    /** Data, tipo e bytes de cada limpeza, da mais nova para a mais antiga. */
+    fun history(c: Context): List<Triple<Long, String, Long>> {
+        val arr = try {
+            JSONArray(prefs(c).getString("history", "[]"))
+        } catch (e: Exception) {
+            return emptyList()
+        }
+        val out = ArrayList<Triple<Long, String, Long>>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            out.add(Triple(o.optLong("t"), o.optString("l"), o.optLong("b")))
+        }
+        return out
     }
 
     /** Limpa só o que é seguro apagar sem perguntar. */
@@ -65,7 +97,7 @@ object AutoClean {
             val cats = Junk.scan(c).filter { it.autoSafe || (includeApks && it.id == "apks") }
             freed += Junk.clean(c, cats)
         }
-        addFreed(c, freed)
+        addFreed(c, freed, "Limpeza automática")
         prefs(c).edit()
             .putLong("lastAuto", System.currentTimeMillis())
             .putLong("lastAutoBytes", freed)

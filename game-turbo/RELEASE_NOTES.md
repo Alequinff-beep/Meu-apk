@@ -1,13 +1,16 @@
-## Game Turbo v1.3.0: painel no jogo, widget e limpeza mais inteligente
+## Game Turbo v1.4.0: recursos de nível CCleaner Pro
 
-Se você já tem a v1.2.0, o próprio app avisa e instala esta versão. Também dá para baixar o arquivo **GameTurbo-v1.3.0.apk** abaixo.
+Se você já tem uma versão anterior, o próprio app avisa e instala esta. Também dá para baixar o arquivo **GameTurbo-v1.4.0.apk** abaixo.
 
 ### Novidades
-- **Painel flutuante no jogo:** mostra temperatura, bateria, ping e hora por cima da partida, com cores de alerta. Arraste para onde quiser (ative no Painel › Modo Jogo, usa o Assistente)
-- **Widget na tela inicial:** temperatura, memória, bateria e espaço livre, com os botões Otimizar e Modo Jogo
-- **Mapa do armazenamento:** um gráfico mostra quanto ocupam apps, fotos, vídeos, áudio e o sistema
-- **Apps esquecidos:** lista os apps que você não abre há mais de 30 dias, com o espaço de cada um e o botão de desinstalar
-- **Duplicados de verdade:** agora o conteúdo dos arquivos é conferido, não só o tamanho
-- **Cor de destaque:** escolha entre lilás, azul, verde, laranja, rosa e ciano em Ferramentas › Aparência
+- **Gerenciador de apps (nova aba Apps):** ordena seus apps por tamanho, cache, tempo sem uso, tempo de tela e consumo de internet. Toque num app para abrir, limpar o cache, hibernar, ver as informações ou desinstalar
+- **Ações em lote:** marque vários apps e desinstale, hiberne ou limpe o cache de todos de uma vez
+- **Exceções de limpeza:** escolha apps cujo cache nunca deve ser limpo (por exemplo, mapas offline ou músicas baixadas)
+- **Otimizador de fotos:** reduz o tamanho das fotos grandes (modo Equilibrado ou Forte) mantendo a data, a orientação e a localização
+- **Fotos parecidas:** encontra fotos tiradas em sequência, quase iguais, e marca a mais nítida como a melhor
+- **Fotos ruins:** sugere fotos muito escuras ou desfocadas para você revisar
+- **Limpar área de transferência:** apaga o texto copiado (senhas, códigos). Também roda na Otimização rápida
+- **Histórico de limpezas:** veja o que foi limpo, quando e quanto liberou
+- A aba Ferramentas agora se chama **Ajustes**
 
 Sem anúncios e sem coleta de dados.

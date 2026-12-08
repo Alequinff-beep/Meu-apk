@@ -349,7 +349,7 @@ class CleanerService : AccessibilityService() {
         handler.removeCallbacks(tick)
         hideOverlay()
         result = RunResult(okCache, okStop, baseFreed + freed, cancelled)
-        AutoClean.addFreed(this, freed)
+        AutoClean.addFreed(this, freed, "Cache dos apps")
         val next = nextIntent
         nextIntent = null
         val target = if (!cancelled && next != null) {

@@ -1,5 +1,13 @@
 # Histórico de versões
 
+## v1.4.0: recursos de nível CCleaner Pro
+- Gerenciador de apps com ordenação por tamanho, cache, sem uso, tempo de tela e internet
+- Ações em lote: desinstalar, hibernar e limpar cache
+- Exceções de limpeza de cache
+- Otimizador de fotos com metadados preservados
+- Fotos parecidas e fotos ruins
+- Limpar área de transferência e histórico de limpezas
+
 ## v1.3.0: painel no jogo, widget e limpeza mais inteligente
 - Painel flutuante durante o jogo (temperatura, bateria, ping, hora)
 - Widget na tela inicial com Otimizar e Modo Jogo

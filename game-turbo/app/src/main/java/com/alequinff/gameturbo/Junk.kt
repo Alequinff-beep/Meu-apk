@@ -1,13 +1,17 @@
 package com.alequinff.gameturbo
 
 import android.app.AppOpsManager
+import android.app.usage.NetworkStats
+import android.app.usage.NetworkStatsManager
 import android.app.usage.StorageStatsManager
+import android.app.usage.UsageStats
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Environment
 import android.os.StatFs
@@ -43,6 +47,17 @@ data class AppCache(val pkg: String, val label: String, val cache: Long)
 data class StorageMap(val total: Long, val free: Long, val parts: List<Pair<String, Long>>)
 
 data class ForgottenApp(val pkg: String, val label: String, val lastUsed: Long, val size: Long)
+
+data class AppRow(
+    val pkg: String,
+    val label: String,
+    val size: Long,
+    val cache: Long,
+    val lastUsed: Long,
+    val screenTime: Long,
+    val data: Long,
+    val installed: Long
+)
 
 object Junk {
 
@@ -237,8 +252,9 @@ object Junk {
         val ssm = c.getSystemService(StorageStatsManager::class.java)
         val pm = c.packageManager
         val user = Process.myUserHandle()
+        val ignore = GameMode.prefs(c).getStringSet("cacheIgnore", emptySet()) ?: emptySet()
         return pm.getInstalledApplications(0)
-            .filter { it.packageName != c.packageName && it.enabled }
+            .filter { it.packageName != c.packageName && it.enabled && it.packageName !in ignore }
             .mapNotNull { ai ->
                 try {
                     val st = ssm.queryStatsForPackage(StorageManager.UUID_DEFAULT, ai.packageName, user)
@@ -383,5 +399,91 @@ object Junk {
                 ForgottenApp(ai.packageName, ai.loadLabel(pm).toString(), last, size)
             }
             .sortedByDescending { it.size }
+    }
+
+    // ------------------------------------------------------------------
+    // Gerenciador de apps
+    // ------------------------------------------------------------------
+
+    @Suppress("DEPRECATION")
+    fun appRows(c: Context): List<AppRow> {
+        val pm = c.packageManager
+        val day = 24L * 3600 * 1000
+        val now = System.currentTimeMillis()
+        val usageOk = hasUsageAccess(c)
+        val usm = c.getSystemService(UsageStatsManager::class.java)
+        val year = if (usageOk) usageMap(usm, now - 365L * day, now) else emptyMap()
+        val week = if (usageOk) usageMap(usm, now - 7L * day, now) else emptyMap()
+        val data = if (usageOk) networkByUid(c, now - 30L * day, now) else emptyMap()
+        val ssm = c.getSystemService(StorageStatsManager::class.java)
+        val user = Process.myUserHandle()
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        return pm.queryIntentActivities(intent, 0)
+            .map { it.activityInfo.applicationInfo }
+            .distinctBy { it.packageName }
+            .filter { ai ->
+                val system = (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                val updated = (ai.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+                ai.packageName != c.packageName && (!system || updated)
+            }
+            .map { ai ->
+                var size = 0L
+                var cache = 0L
+                if (usageOk) {
+                    try {
+                        val s = ssm.queryStatsForPackage(StorageManager.UUID_DEFAULT, ai.packageName, user)
+                        size = s.appBytes + s.dataBytes
+                        cache = s.cacheBytes
+                    } catch (e: Exception) {
+                        // sem estatística
+                    }
+                }
+                if (size == 0L) size = try {
+                    File(ai.sourceDir).length()
+                } catch (e: Exception) {
+                    0L
+                }
+                val installed = try {
+                    pm.getPackageInfo(ai.packageName, 0).firstInstallTime
+                } catch (e: Exception) {
+                    0L
+                }
+                AppRow(
+                    ai.packageName,
+                    ai.loadLabel(pm).toString(),
+                    size,
+                    cache,
+                    year[ai.packageName]?.lastTimeUsed ?: 0L,
+                    week[ai.packageName]?.totalTimeInForeground ?: 0L,
+                    data[ai.uid] ?: 0L,
+                    installed
+                )
+            }
+    }
+
+    private fun usageMap(usm: UsageStatsManager, start: Long, end: Long): Map<String, UsageStats> = try {
+        usm.queryAndAggregateUsageStats(start, end)
+    } catch (e: Exception) {
+        emptyMap()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun networkByUid(c: Context, start: Long, end: Long): Map<Int, Long> {
+        val out = HashMap<Int, Long>()
+        val nsm = c.getSystemService(NetworkStatsManager::class.java) ?: return out
+        for (type in intArrayOf(ConnectivityManager.TYPE_WIFI, ConnectivityManager.TYPE_MOBILE)) {
+            try {
+                val stats = nsm.querySummary(type, null, start, end)
+                val b = NetworkStats.Bucket()
+                while (stats.hasNextBucket()) {
+                    stats.getNextBucket(b)
+                    out[b.uid] = (out[b.uid] ?: 0L) + b.rxBytes + b.txBytes
+                }
+                stats.close()
+            } catch (e: Exception) {
+                // sem dados de rede
+            }
+        }
+        return out
     }
 }
