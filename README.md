@@ -1,63 +1,32 @@
 # Iara — Assistente de IA pra código
 
-App (PWA) que vira APK Android automaticamente pelo GitHub Actions.
-O código do app fica em `public/`. A cada push na branch `main`, o Actions
-compila um **APK assinado** e publica em **Releases**, pronto pra baixar.
+App Android **nativo** compilado direto no GitHub Actions — igual ao Game Turbo.
+Não precisa de Netlify nem de site: o app vai **dentro do APK**.
 
 ## Como funciona
 
-- `public/` — o app em si (abre em qualquer navegador / Netlify)
-- `twa-manifest.json` — configuração do app Android (nome, cores, pacote)
-- `.github/workflows/build-apk.yml` — compila o APK a cada push
+- `public/` — o app em si (HTML/CSS/JS). Também abre em qualquer navegador.
+- `iara-android/` — projeto Android (Kotlin) que embute a pasta `public/`
+  e abre em tela cheia.
+- `.github/workflows/build-apk.yml` — compila o APK a cada push na `main`
+  e publica em **Releases** com a tag `iara-vX.Y.Z`.
 
-## Configurar uma vez (5 minutos)
+## Baixar
 
-### 1. Subir pro seu GitHub
-Crie um repositório vazio no GitHub (ex.: `iara`) e rode:
+Aba **Releases** → **Iara vX.Y.Z** → `Iara-vX.Y.Z.apk`.
+Ou: aba **Actions** → "Compilar APK da Iara" → artefato `Iara-apk`.
 
-```bash
-git remote add origin https://github.com/SEU_USUARIO/iara.git
-git branch -M main
-git push -u origin main
-```
+Todo APK é assinado com a mesma chave (guardada no cache do Actions),
+então as versões novas instalam por cima e você não perde suas conversas.
+O próprio app avisa quando sai versão nova.
 
-### 2. Adicionar os 4 segredos
-No repositório: **Settings → Secrets and variables → Actions → New repository secret**.
-Crie estes quatro (os valores vêm da chave que o PWABuilder gerou pra você —
-o arquivo `signing.keystore` e o `signing-key-info.txt`):
+## Lançar uma versão nova
 
-| Nome | O que é |
-|---|---|
-| `KEYSTORE_BASE64` | a sua `signing.keystore` convertida em texto (veja abaixo) |
-| `KEY_ALIAS` | o "alias" da chave (está no `signing-key-info.txt`) |
-| `STORE_PASSWORD` | a senha do keystore |
-| `KEY_PASSWORD` | a senha da chave (normalmente igual à do keystore) |
+1. Mexa no app em `public/`.
+2. Suba o número em `iara-android/version.txt` (ex.: `2.2.0`).
+3. Atualize `iara-android/RELEASE_NOTES.md`.
+4. Faça o push — o APK sai sozinho.
 
-Para gerar o `KEYSTORE_BASE64`, rode no computador onde está a `signing.keystore`:
-
-- **Windows (PowerShell):**
-  `[Convert]::ToBase64String([IO.File]::ReadAllBytes("signing.keystore")) | Set-Clipboard`
-- **Mac/Linux:**
-  `base64 -w0 signing.keystore` (no Mac: `base64 -i signing.keystore`)
-
-Cole o texto gerado no segredo `KEYSTORE_BASE64`.
-
-> Reusar a MESMA keystore do PWABuilder é importante: assim o APK novo é uma
-> atualização do que já está instalado, e a verificação do `assetlinks.json`
-> continua valendo (o app abre sem a barra de endereço).
-
-### 3. Pronto
-A cada push, vá na aba **Actions** pra ver a compilação, e em **Releases**
-pra baixar o `iara-<número>.apk`. Dá pra rodar manualmente também: Actions →
-"Compilar APK da Iara" → **Run workflow**.
-
-## (Opcional) Deploy automático do site
-Conecte este repositório no Netlify (**Add new site → Import from Git**).
-O `netlify.toml` já aponta a pasta `public/`. Assim, cada push atualiza o site,
-e o APK (que é um "atalho" pro site) mostra sempre a versão mais nova sem
-precisar reinstalar.
-
-## Observação honesta
-A parte de compilar o APK roda no GitHub (Java + Android SDK + Bubblewrap) e
-não deu pra testar antes de te entregar. Se a primeira execução do Actions
-falhar, o log diz exatamente o que faltou — me manda o erro que eu ajusto.
+> Se a chave do cache sumir (o GitHub apaga caches sem uso há 7 dias), o
+> próximo APK não instala por cima: desinstale o antigo antes. Para evitar,
+> dá pra fixar a chave num secret, como no Game Turbo.

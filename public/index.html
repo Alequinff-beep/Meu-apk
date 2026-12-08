@@ -579,6 +579,11 @@ h4{font:600 15px Outfit,sans-serif;margin:18px 0 8px}
 {
 const VERSION = '2.1';
 const TEST = !!(window.claude && typeof window.claude.use === 'function') || /claude/.test(location.hostname);
+const ANDROID = !!window.IaraAndroid;
+if(ANDROID){
+  try{ Object.defineProperty(navigator, 'share', {configurable: true, value: d => { IaraAndroid.share((d && d.title) || 'Iara', [d && d.text, d && d.url].filter(Boolean).join('\n')); return Promise.resolve(); }}); }catch(e){}
+  try{ Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: t => { IaraAndroid.copy(String(t)); return Promise.resolve(); }, readText: () => Promise.resolve('')}}); }catch(e){}
+}
 
 /* ---------- provedores de IA ---------- */
 const DS_VISION = 'deepseek-v4-flash';
@@ -889,7 +894,9 @@ function enhance(el){
     }
   });
 }
-function download(blob, name){ const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
+function download(blob, name){
+  if(ANDROID){ const r = new FileReader(); r.onload = () => { const b64 = String(r.result).split(',')[1] || ''; const res = IaraAndroid.saveFile(name, b64, blob.type || 'application/octet-stream'); toast(res ? 'Salvo em Downloads: ' + name : 'Não deu pra salvar'); }; r.readAsDataURL(blob); return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); }
 function frame(src){ const fr = document.createElement('iframe'); fr.className = 'prev'; fr.setAttribute('sandbox', 'allow-scripts allow-forms allow-modals'); fr.srcdoc = src; return fr; }
 
 /* ---------- Python (Pyodide) ---------- */
@@ -1691,7 +1698,7 @@ function openAbout(){
 }
 if($('dAbout')) $('dAbout').onclick = openAbout;
 if($('aboutShare')) $('aboutShare').onclick = async () => {
-  try{ if(navigator.share) await navigator.share({title: 'Iara', text: 'Minha assistente de IA pra código', url: location.href}); else { await navigator.clipboard.writeText(location.href); toast('Link copiado!'); } }
+  try{ if(navigator.share) await navigator.share({title: 'Iara', text: 'Minha assistente de IA pra código', url: ANDROID ? 'https://github.com/Alequinff-beep/Meu-apk/releases' : location.href}); else { await navigator.clipboard.writeText(location.href); toast('Link copiado!'); } }
   catch(e){}
 };
 
@@ -2422,7 +2429,15 @@ applyLook();
   renderAll();
   if(!ls.get('iara_seen_v2') && $('welcomeDlg')){ try{ $('welcomeDlg').showModal(); }catch(e){} }
 })();
-if(!TEST && 'serviceWorker' in navigator && location.protocol === 'https:'){
+/* Botão voltar do Android: fecha o que estiver aberto antes de sair */
+window.iaraBack = function(){
+  const d = [...document.querySelectorAll('dialog[open]')].pop(); if(d){ d.close(); return true; }
+  for(const id of ['slash', 'attMenu']){ const el = $(id); if(el && el.classList.contains('on')){ el.classList.remove('on'); return true; } }
+  if($('term') && $('term').classList.contains('on')){ closeTerm(); return true; }
+  if($('drawer') && $('drawer').classList.contains('on')){ drawer(false); return true; }
+  return false;
+};
+if(!TEST && !ANDROID && 'serviceWorker' in navigator && location.protocol === 'https:'){
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 }

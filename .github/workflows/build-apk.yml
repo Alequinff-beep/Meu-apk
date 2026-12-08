@@ -1,88 +1,93 @@
 name: Compilar APK da Iara
 
+# Igual ao Game Turbo: o APK é compilado aqui mesmo no GitHub,
+# com o app (pasta public/) embutido. Não precisa de Netlify.
 on:
   push:
     branches: [ main ]
-    paths-ignore:
-      - 'README.md'
+    paths:
+      - 'public/**'
+      - 'iara-android/**'
+      - '.github/workflows/build-apk.yml'
   workflow_dispatch:
 
 permissions:
   contents: write
 
-env:
-  # Senha de uma chave TEMPORÁRIA gerada durante o build (não é segredo e
-  # não fica salva em lugar nenhum). Por isso o build roda sem configurar nada.
-  BUBBLEWRAP_KEYSTORE_PASSWORD: iaraapp2026
-  BUBBLEWRAP_KEY_PASSWORD: iaraapp2026
-
 jobs:
   build:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: iara-android
     steps:
       - name: Baixar o código
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Instalar Java (JDK 17)
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Instalar o Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Aceitar as licenças do Android SDK (já vem instalado)
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
-      - name: Instalar o Bubblewrap
-        run: npm install -g @bubblewrap/cli
+      - name: Instalar o Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
 
-      - name: Apontar o Bubblewrap para o JDK e o SDK já instalados
+      # Mesma chave em todo build, pra cada APK novo instalar por cima do anterior
+      - name: Recuperar a chave de assinatura
+        uses: actions/cache@v4
+        with:
+          path: ~/iara-keystore
+          key: iara-keystore-v1
+
+      - name: Criar a chave (só na primeira vez)
         run: |
-          mkdir -p "$HOME/.bubblewrap"
-          printf '{ "jdkPath": "%s", "androidSdkPath": "%s" }\n' \
-            "$JAVA_HOME" "${ANDROID_SDK_ROOT:-$ANDROID_HOME}" > "$HOME/.bubblewrap/config.json"
-          cat "$HOME/.bubblewrap/config.json"
+          mkdir -p "$HOME/iara-keystore"
+          if [ ! -f "$HOME/iara-keystore/iara.keystore" ]; then
+            keytool -genkeypair -v -keystore "$HOME/iara-keystore/iara.keystore" \
+              -alias androiddebugkey -storepass android -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Iara, O=Alequinff, C=BR"
+          fi
 
-      - name: Gerar uma chave de assinatura na hora
+      - name: Ler a versão
+        run: echo "APP_VERSION=$(cat version.txt | tr -d '[:space:]')" >> "$GITHUB_ENV"
+
+      - name: Compilar o APK
         run: |
-          keytool -genkeypair -v -keystore iara.keystore -alias iara \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass "$BUBBLEWRAP_KEYSTORE_PASSWORD" -keypass "$BUBBLEWRAP_KEY_PASSWORD" \
-            -dname "CN=Iara App, O=Iara, C=BR"
+          export IARA_KEYSTORE="$HOME/iara-keystore/iara.keystore"
+          set +e
+          gradle assembleRelease --no-daemon > build.log 2>&1
+          status=$?
+          tail -60 build.log
+          if [ $status -ne 0 ]; then
+            msg=$(grep -E "^e: |error:|What went wrong" -A2 build.log | head -30 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            echo "::error title=Erro de compilação::${msg}"
+          fi
+          exit $status
 
-      - name: Definir a versão do app
-        run: |
-          jq --argjson code "${{ github.run_number }}" \
-             '.appVersionCode = $code | .appVersionName = ("1.0." + ($code | tostring))' \
-             twa-manifest.json > twa-manifest.tmp.json && mv twa-manifest.tmp.json twa-manifest.json
-          cat twa-manifest.json
+      - name: Renomear o APK
+        run: cp app/build/outputs/apk/release/app-release.apk "Iara-v${APP_VERSION}.apk"
 
-      - name: Gerar o projeto Android
-        run: bubblewrap update --skipPwaValidation
-
-      - name: Compilar o APK assinado
-        run: bubblewrap build --skipPwaValidation
-
-      - name: Renomear a saída
-        run: |
-          [ -f app-release-signed.apk ] && cp app-release-signed.apk "iara-${{ github.run_number }}.apk" || true
-          [ -f app-release-bundle.aab ] && cp app-release-bundle.aab "iara-${{ github.run_number }}.aab" || true
-          ls -la *.apk *.aab || true
-
-      - name: Guardar o APK como artefato do Actions
+      - name: Guardar o APK no Actions
         uses: actions/upload-artifact@v4
         with:
-          name: iara-apk
-          path: |
-            iara-*.apk
-            iara-*.aab
+          name: Iara-apk
+          path: iara-android/Iara-*.apk
           if-no-files-found: error
 
       - name: Publicar o APK em Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: build-${{ github.run_number }}
-          name: Iara APK (build ${{ github.run_number }})
-          body: APK gerado automaticamente do commit ${{ github.sha }}.
-          files: |
-            iara-*.apk
-            iara-*.aab
+          tag_name: iara-v${{ env.APP_VERSION }}
+          target_commitish: ${{ github.sha }}
+          name: Iara v${{ env.APP_VERSION }}
+          body_path: iara-android/RELEASE_NOTES.md
+          make_latest: false
+          overwrite_files: true
+          files: iara-android/Iara-v${{ env.APP_VERSION }}.apk

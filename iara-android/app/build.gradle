@@ -1,0 +1,68 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+def buildNumber = Integer.parseInt(System.getenv("GITHUB_RUN_NUMBER") ?: "1")
+def appVersion = rootProject.file("version.txt").text.trim()
+
+android {
+    namespace 'com.alequinff.iara'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.alequinff.iara'
+        minSdk 26
+        targetSdk 34
+        versionCode buildNumber
+        versionName appVersion
+    }
+
+    // O app (HTML) vem direto da pasta public/ do repositório: nada de site.
+    sourceSets {
+        main {
+            assets.srcDirs += [rootProject.file('../public')]
+        }
+    }
+
+    signingConfigs {
+        release {
+            // Mesma chave em todo build (guardada no cache do Actions),
+            // assim cada APK novo instala por cima do anterior.
+            def ks = System.getenv("IARA_KEYSTORE")
+            if (ks) {
+                storeFile file(ks)
+                storePassword "android"
+                keyAlias "androiddebugkey"
+                keyPassword "android"
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig System.getenv("IARA_KEYSTORE") ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+}
+
+dependencies {
+    implementation 'androidx.core:core-ktx:1.13.1'
+    implementation 'androidx.webkit:webkit:1.11.0'
+}
