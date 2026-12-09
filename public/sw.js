@@ -1,5 +1,5 @@
 // Guarda os arquivos do app para abrir rápido. Chamadas à API do DeepSeek nunca são guardadas.
-const CACHE = 'iara-v2-1a';
+const CACHE = 'iara-v3-0';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {

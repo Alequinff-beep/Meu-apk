@@ -62,6 +62,7 @@ main{flex:1;overflow-y:auto;padding:18px max(3vw,12px)}
 .msg.ai img{max-width:100%}
 .meta{font-size:12px;color:var(--mute);margin:-6px 0 0 44px}
 .acts{display:flex;gap:2px;flex-wrap:wrap;margin:-10px 0 0 38px}
+.acts button.link.pri{background:var(--grad)!important;color:#fff!important;border-radius:999px;padding:5px 13px;box-shadow:none;font-weight:600}
 .think{color:var(--mute);font-size:14px;border-left:3px solid var(--line);padding-left:10px;margin:10px 0;white-space:pre-wrap;max-height:180px;overflow:auto}
 .code{border:1px solid var(--line);border-radius:12px;overflow:hidden;margin:12px 0;background:#0d1117}
 .bar{display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:6px 8px;background:#161b22;border-bottom:1px solid #2a313c}
@@ -299,6 +300,23 @@ h4{font:600 15px Outfit,sans-serif;margin:18px 0 8px}
 .autonote{align-self:center;color:var(--mute);font-size:12.5px;padding:2px 0;text-align:center}
 #agentBar{max-width:860px;margin:0 auto 6px;display:flex;align-items:center;gap:8px;background:var(--acc2);color:var(--acc);border:1px solid var(--acc);border-radius:12px;padding:6px 10px;font:600 13px Inter,sans-serif}
 #agentBar[hidden]{display:none}
+#ctxBar{max-width:860px;margin:0 auto 6px;display:flex;align-items:center;gap:8px;background:var(--panel2);color:var(--ink);border:1px dashed var(--acc);border-radius:12px;padding:6px 10px;font:600 13px Inter,sans-serif}
+#ctxBar[hidden]{display:none}
+#ctxBar small{color:var(--mute);flex:1;font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#ctxBar button,#agentBar button{background:none;border:0;color:var(--acc);font:600 12px Inter,sans-serif;cursor:pointer;padding:2px 4px}
+.dfile{border:1px solid var(--line,#ffffff1f);border-radius:12px;margin:0 0 10px;overflow:hidden}
+.dfile>label{display:flex;align-items:center;gap:8px;padding:9px 11px;font:600 14px Inter,sans-serif;cursor:pointer;background:var(--acc2)}
+.dfile>label input{accent-color:var(--acc);width:17px;height:17px}
+.dfile>label .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:'JetBrains Mono',monospace;font-size:13px}
+.dstat{font:600 12px 'JetBrains Mono',monospace}.dstat .a{color:#22c55e}.dstat .r{color:#ef4444}.dstat .n{color:var(--acc)}
+.dview{margin:0;max-height:42vh;overflow:auto;font:12px/1.55 'JetBrains Mono',monospace;background:#0006;padding:6px 0}
+.dview div{white-space:pre;padding:0 10px 0 6px;min-height:1.55em}
+.dview .da{background:#22c55e26;color:#86efac}.dview .dr{background:#ef444426;color:#fca5a5;text-decoration:line-through;text-decoration-color:#ef444480}
+.dview .dg{color:var(--mute);background:#ffffff08;text-align:center;font-style:italic}
+.dview i{display:inline-block;width:3.2em;color:var(--mute);font-style:normal;text-align:right;margin-right:8px;user-select:none;opacity:.6}
+.ghrow{display:flex;flex-direction:column;gap:4px;margin:0 0 10px}.ghrow span{font-size:13px;color:var(--mute)}
+.ghlog{font:12px/1.5 'JetBrains Mono',monospace;white-space:pre-wrap;color:var(--mute);margin-top:8px}
+.ghlog a{color:var(--acc)}
 #agentBar small{color:var(--mute);flex:1;font-weight:400}
 #agentBar button{min-height:30px;font-size:12.5px;padding:0 10px}
 .usebig{font:700 36px Outfit,sans-serif;text-align:center;margin:8px 0 2px;color:var(--acc)}
@@ -379,6 +397,7 @@ h4{font:600 15px Outfit,sans-serif;margin:18px 0 8px}
     <button type="button" id="mKb" role="menuitem"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m8 6-6 6 6 6M16 6l6 6-6 6"/></svg><span>Teclado de código<small>Símbolos { } ; = pra digitar rápido</small></span></button>
     <button type="button" id="mDir" role="menuitem"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5"/></svg><span>Pasta ou projeto<small>A Iara revisa e corrige tudo</small></span></button>
     <button type="button" id="mAgent" role="menuitem"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 8V4M9 14h.01M15 14h.01M2 13v2M22 13v2"/></svg><span>Modo agente<small>Roda o código e corrige sozinha</small></span></button>
+    <button type="button" id="mCtx" role="menuitem"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.4 11.1 12.2 20.3a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg><span>Projeto como contexto<small>A Iara lê seus arquivos e propõe mudanças</small></span></button>
   </div>
   <input type="file" id="fGal" accept="image/*" multiple hidden>
   <input type="file" id="fCam" accept="image/*" capture="environment" hidden>
@@ -386,6 +405,7 @@ h4{font:600 15px Outfit,sans-serif;margin:18px 0 8px}
   <input type="file" id="fDir" webkitdirectory directory multiple hidden>
   <input type="file" id="fImport" accept=".json,application/json" hidden>
   <div id="agentBar" hidden>🤖 <span>Modo agente</span> <small>roda e corrige sozinha</small><button type="button" id="agentOff">desligar</button></div>
+  <div id="ctxBar" hidden>📎 <span>Projeto no contexto</span> <small id="ctxInfo"></small><button type="button" id="ctxOff">desligar</button></div>
   <div class="chips" id="chips"></div>
   <div class="symbar" id="chatSym"></div>
   <form id="f">
@@ -443,7 +463,7 @@ h4{font:600 15px Outfit,sans-serif;margin:18px 0 8px}
   <div class="dh"><h3 id="pjT">Projetos</h3><button class="ico link" type="button" data-close aria-label="Fechar">✕</button></div>
   <div class="db">
     <div id="projList"></div>
-    <div class="inl" style="margin-top:14px;flex-wrap:wrap"><button type="button" class="pri" id="projNew">+ Novo projeto</button><button type="button" id="projImport">Importar .zip</button><button type="button" id="projExport">Baixar .zip</button></div>
+    <div class="inl" style="margin-top:14px;flex-wrap:wrap"><button type="button" class="pri" id="projNew">+ Novo projeto</button><button type="button" id="projImport">Importar .zip</button><button type="button" id="projExport">Baixar .zip</button><button type="button" id="projGh">Enviar pro GitHub</button></div>
     <p class="hint">Cada projeto guarda seus próprios arquivos. Baixar gera um .zip com tudo; importar cria um projeto a partir de um .zip.</p>
   </div>
 </dialog>
@@ -525,6 +545,7 @@ h4{font:600 15px Outfit,sans-serif;margin:18px 0 8px}
       <label class="chk"><input id="cShowThink" type="checkbox"> Mostrar o raciocínio da IA quando houver</label>
       <label class="chk"><input id="cQuick" type="checkbox"> Mostrar respostas rápidas (Continue, Explique melhor…)</label>
       <label class="chk"><input id="cRun" type="checkbox"> Preparar o Python assim que vier código (abre mais rápido)</label>
+      <label class="chk"><input id="cFail" type="checkbox"> Se a IA cair ou ficar sem saldo, tentar outra que tenha chave (sozinha)</label>
     </section>
     <section class="tab" data-p="data" hidden>
       <p class="hint" id="cStats"></p>
@@ -551,17 +572,44 @@ h4{font:600 15px Outfit,sans-serif;margin:18px 0 8px}
   </div>
 </dialog>
 
+<dialog id="diffDlg" aria-labelledby="dfT">
+  <div class="dh"><h3 id="dfT">Revisar mudanças</h3><button class="ico link" type="button" data-close aria-label="Fechar">✕</button></div>
+  <div class="db">
+    <p class="hint" id="diffSum" style="margin-top:0"></p>
+    <div id="diffList"></div>
+    <div class="inl" style="margin-top:12px;flex-wrap:wrap"><button type="button" class="pri" id="diffApply">Aplicar selecionadas</button><button type="button" data-close>Cancelar</button></div>
+    <p class="hint">Dá pra desfazer depois, no botão "Desfazer" embaixo da resposta.</p>
+  </div>
+</dialog>
+
+<dialog id="ghDlg" aria-labelledby="ghT">
+  <div class="dh"><h3 id="ghT">Enviar pro GitHub</h3><button class="ico link" type="button" data-close aria-label="Fechar">✕</button></div>
+  <div class="db">
+    <label class="ghrow"><span>Repositório (usuário/nome)</span><input id="ghRepo" type="text" placeholder="Alequinff-beep/meu-projeto" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <div class="inl" style="gap:8px">
+      <label class="ghrow" style="flex:1"><span>Branch</span><input id="ghBranch" type="text" placeholder="main" autocapitalize="off" spellcheck="false"></label>
+      <label class="ghrow" style="flex:1"><span>Pasta (opcional)</span><input id="ghDir" type="text" placeholder="raiz" autocapitalize="off" spellcheck="false"></label>
+    </div>
+    <label class="ghrow"><span>Mensagem do commit</span><input id="ghMsg" type="text" placeholder="Atualizado pela Iara"></label>
+    <label class="ghrow"><span>Token do GitHub</span><input id="ghToken" type="password" placeholder="github_pat_…" autocomplete="off"></label>
+    <p class="hint" style="margin-top:0">Crie um token "fine-grained" com permissão <b>Contents: Read and write</b> (e <b>Administration</b> se quiser que a Iara crie o repositório) em <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">github.com/settings/personal-access-tokens</a>. Ele fica salvo só neste aparelho.</p>
+    <div class="inl" style="flex-wrap:wrap"><button type="button" class="pri" id="ghSend">Enviar arquivos</button><button type="button" data-close>Fechar</button></div>
+    <div class="ghlog" id="ghLog"></div>
+  </div>
+</dialog>
+
 <dialog id="welcomeDlg" aria-labelledby="wcT">
   <div class="db" style="text-align:center">
     <span class="av big"><svg><use href="#spark"/></svg></span>
-    <h2 id="wcT" style="font:700 28px Outfit,sans-serif;margin:8px 0 2px">Iara 2.0</h2>
-    <p class="hint">Visual novo, menu novo e editor de verdade.</p>
+    <h2 id="wcT" style="font:700 28px Outfit,sans-serif;margin:8px 0 2px">Iara 3.0 Pro</h2>
+    <p class="hint">Agora ela trabalha como uma dev de verdade.</p>
     <ul class="wfeat">
-      <li><b>Paleta de comandos</b> — a lupa no topo acha qualquer coisa</li>
-      <li><b>Editor colorido</b> — cores de sintaxe, numeração e auto-indentação</li>
-      <li><b>Menu novo</b> — ferramentas em um toque: projetos, exemplos, agente</li>
-      <li><b>Estilo do seu jeito</b> — bolhas, densidade e fonte do código</li>
-      <li><b>4 temas novos</b> — Aurora, Sakura, Grafite e Esmeralda</li>
+      <li><b>Projeto como contexto</b> — a Iara lê todos os seus arquivos antes de responder</li>
+      <li><b>Revisar e aplicar</b> — veja a diferença linha a linha e aplique com um toque (e desfaça)</li>
+      <li><b>Enviar pro GitHub</b> — commit do projeto direto do celular</li>
+      <li><b>Nunca fica sem resposta</b> — se uma IA cair, outra assume sozinha</li>
+      <li><b>6 modos profissionais</b> — Revisor, Depurador, Arquiteto, Testes, Documentador e Código seguro</li>
+      <li><b>Velocidade na tela</b> — tempo e tokens por segundo em cada resposta</li>
     </ul>
     <button type="button" class="pri" id="welcomeGo" style="min-width:160px">Começar</button>
   </div>
@@ -577,7 +625,7 @@ h4{font:600 15px Outfit,sans-serif;margin:18px 0 8px}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
 <script>
 {
-const VERSION = '2.1';
+const VERSION = '3.0';
 const TEST = !!(window.claude && typeof window.claude.use === 'function') || /claude/.test(location.hostname);
 const ANDROID = !!window.IaraAndroid;
 if(ANDROID){
@@ -605,6 +653,12 @@ const MODES = {
   prof:    {n:'Professor', d:'Explica passo a passo', p:'Modo professor: explique passo a passo, com exemplos simples do dia a dia. No final, faça uma pergunta curta pra verificar se a pessoa entendeu.'},
   escritor:{n:'Escritor', d:'Textos caprichados', p:'Modo escritor: escreva textos bem acabados, com bom ritmo e sem clichês. Ofereça um título quando fizer sentido.'},
   trad:    {n:'Tradutor', d:'Traduz qualquer idioma', p:'Modo tradutor: traduza o que a pessoa mandar. Se ela escrever em português, traduza para o inglês, a não ser que peça outro idioma; se escrever em outro idioma, traduza para o português. Mostre a tradução e, se houver, uma observação curta sobre expressões.'},
+  revisor: {n:'Revisor de código', d:'Code review de verdade', p:'Modo revisor de código: faça um code review profissional do que a pessoa mandar. Organize em seções: 🔴 Crítico (bugs, falhas de segurança, perda de dados), 🟡 Importante (desempenho, tratamento de erros, casos de borda), 🔵 Sugestões (legibilidade, nomes, estilo). Para cada item cite o arquivo e a linha, explique o problema em uma frase e mostre a correção. No fim, dê uma nota de 0 a 10 e entregue o código corrigido completo.'},
+  debug:   {n:'Depurador', d:'Acha a causa do erro', p:'Modo depurador: encontre a causa raiz do erro antes de corrigir. Responda em quatro partes: 1) O que está acontecendo (em uma frase); 2) Por que acontece, apontando a linha exata; 3) A correção, com o código completo corrigido; 4) Como confirmar que resolveu. Se faltar informação (mensagem de erro, entrada usada), diga exatamente o que precisa.'},
+  arquiteto:{n:'Arquiteto', d:'Planeja antes de codar', p:'Modo arquiteto: antes de escrever código, proponha a estrutura da solução: pastas e arquivos, responsabilidade de cada um, fluxo dos dados e as decisões técnicas com o porquê. Use um diagrama mermaid quando ajudar. Depois entregue os arquivos completos, cada um num bloco de código com o nome do arquivo na linha de abertura.'},
+  testes:  {n:'Testes', d:'Gera testes automáticos', p:'Modo testes: escreva testes automatizados para o código da pessoa. Em Python use unittest (roda no terminal do app sem instalar nada); em JavaScript use console.assert; em PHP use assert. Cubra o caminho feliz, casos de borda e entradas inválidas. Entregue um arquivo de teste completo que rode sozinho e imprima um resumo de quantos testes passaram.'},
+  docs:    {n:'Documentador', d:'README e comentários', p:'Modo documentador: documente o código da pessoa. Gere docstrings/comentários claros em português e, quando for um projeto, um README.md com: o que faz, como rodar, exemplos de uso e estrutura dos arquivos.'},
+  seguro:  {n:'Código seguro', d:'Revisão de segurança', p:'Modo código seguro: revise o código pensando em proteção. Aponte entradas sem validação, injeção de SQL/comandos, segredos expostos no código, senhas guardadas sem hash, permissões demais e dependências arriscadas. Para cada ponto, explique o risco em linguagem simples e mostre a versão corrigida e mais segura.'},
   resumo:  {n:'Resumidor', d:'Resume textos e arquivos', p:'Modo resumidor: resuma em tópicos curtos o que a pessoa mandar (texto, PDF, foto), começando pela ideia principal em uma frase.'}
 };
 const TEMPS = [['Padrão', null], ['Preciso', 0.2], ['Equilibrado', 0.7], ['Criativo', 1.1]];
@@ -663,7 +717,7 @@ const P = TEST ? 'dst_' : 'ds_';
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const titleOf = s => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > 42 ? s.slice(0, 40) + '…' : (s || 'Nova conversa'); };
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const DEF = {v:5, provider:'deepseek', keys:{}, models:{}, lists:{}, base:'', think:false, instr:'', name:'Iara', mode:'dev', temp:null, theme:'cyber', accent:'#f97316', accentB:'#a855f7', font:'m', glow:true, enter:true, autoSpeak:false, vibrate:true, showThink:true, preload:true, codeKb:false, quick:true, snips:null, pinHash:'', pinLen:0, autoLock:true, agent:false, bubble:'round', dense:'off', codeFont:'jb'};
+const DEF = {v:5, provider:'deepseek', keys:{}, models:{}, lists:{}, base:'', think:false, instr:'', name:'Iara', mode:'dev', temp:null, theme:'cyber', accent:'#f97316', accentB:'#a855f7', font:'m', glow:true, enter:true, autoSpeak:false, vibrate:true, showThink:true, preload:true, codeKb:false, quick:true, snips:null, pinHash:'', pinLen:0, autoLock:true, agent:false, bubble:'round', dense:'off', codeFont:'jb', ctx:false, failover:true, gh:{token:'', repo:'', branch:'main', dir:''}};
 let cfg = (() => {
   const raw = ls.get(P + 'cfg', {}) || {};
   const c = Object.assign({}, DEF, raw);
@@ -757,7 +811,7 @@ function renderAll(){
   });
   const last = c.msgs[c.msgs.length - 1];
   if(last && last.role === 'assistant' && !busy){
-    if(last.by || last.t){ const mt = document.createElement('div'); mt.className = 'meta'; mt.textContent = [last.t ? new Date(last.t).toLocaleTimeString('pt-BR', {hour:'2-digit', minute:'2-digit'}) : '', last.by].filter(Boolean).join(' · '); chat.appendChild(mt); }
+    if(last.by || last.t || last.stat){ const mt = document.createElement('div'); mt.className = 'meta'; mt.textContent = [last.t ? new Date(last.t).toLocaleTimeString('pt-BR', {hour:'2-digit', minute:'2-digit'}) : '', last.by, last.stat, last.fb ? '↻ ' + last.fb : ''].filter(Boolean).join(' · '); chat.appendChild(mt); }
     const acts = document.createElement('div'); acts.className = 'acts';
     const a = (txt, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'link'; b.textContent = txt; b.onclick = () => fn(b); acts.appendChild(b); return b; };
     a('Copiar', b => copy(last.content, b));
@@ -766,6 +820,9 @@ function renderAll(){
     a('Refazer', () => { c.msgs.pop(); save(); renderAll(); generate(); });
     if(!TEST && Object.values(cfg.keys).filter(Boolean).length > 1) a('Outra IA ↻', () => { regenAfterSheet = true; openSheet(); });
     const projFiles = extractProjectFiles(last.content);
+    const changes = projectChanges(projFiles).filter(ch => cfg.ctx || ch.old !== null);
+    if(changes.length) a(`Revisar mudanças (${changes.length})`, () => openDiff(changes, last.t)).classList.add('pri');
+    if(undoSnap && undoSnap.t === last.t) a('↶ Desfazer', () => undoApply());
     if(projFiles.length >= 2){ a('Abrir no terminal', () => { newProject('Resposta da Iara', projFiles); openTerm(); }); if(!TEST) a('Baixar .zip', async b => { const o = b.textContent; b.textContent = 'Zipando…'; try{ download(await zipFiles(projFiles), 'projeto-iara.zip'); }catch(e){} b.textContent = o; }); }
     if(last.cut) a('Continuar ⤵', () => send('Continue exatamente de onde você parou, sem repetir o que já foi escrito.'));
     a('Editar pergunta', () => { c.msgs.pop(); const u = c.msgs.pop(); save(); renderAll(); ta.value = u ? (u.show !== undefined ? u.show : u.content) : ''; grow(); ta.focus(); });
@@ -1132,7 +1189,7 @@ function openTerm(code, lang){
   if(cfg.preload && TERM.lang === 'python') setTimeout(() => getPy().catch(() => {}), 200);
 }
 function saveTermCode(){ saveActive(); }
-function closeTerm(){ saveActive(); $('term').classList.remove('on'); }
+function closeTerm(){ saveActive(); $('term').classList.remove('on'); applyCtx(); }
 async function termRun(){
   saveActive(); const out = $('termOut'), btn = $('termRun'); lastErr = ''; $('termAsk').hidden = true; $('termStat').textContent = '';
   const f = activeFile(), src = f.code, lang = extLang(f.name);
@@ -1558,7 +1615,7 @@ if($('fDir')) $('fDir').onchange = async e => {
 const CORRECT_PROMPT = 'Revise o projeto anexado e corrija os bugs e problemas. Devolva TODOS os arquivos que mudaram, cada um em seu próprio bloco de código, começando com o nome do arquivo na primeira linha da cerca, assim: ```python main.py. Depois dos arquivos, escreva um resumo curto do que foi corrigido. Responda em português do Brasil.';
 let lastFinish = '', renProj = null;
 
-function reloadProject(){ proj = curProject(); if(proj.active == null || proj.active >= proj.files.length) proj.active = 0; if($('term')){ $('termCode').value = activeFile().code; } syncLang(); if($('term') && $('term').classList.contains('on')){ renderFiles(); updateRunLabel(); } updateProjName(); persistProj(); }
+function reloadProject(){ if(typeof applyCtx === 'function') setTimeout(applyCtx, 0); proj = curProject(); if(proj.active == null || proj.active >= proj.files.length) proj.active = 0; if($('term')){ $('termCode').value = activeFile().code; } syncLang(); if($('term') && $('term').classList.contains('on')){ renderFiles(); updateRunLabel(); } updateProjName(); persistProj(); }
 function updateProjName(){ if($('termProjName')) $('termProjName').textContent = curProject().name; }
 function newProject(name, files){
   const pr = {id: uid(), name: name || ('Projeto ' + (projState.list.length + 1)), files: (files && files.length) ? files.map(f => ({name: f.name, code: f.code != null ? f.code : (f.text || '')})) : [{name: 'main.py', code: ''}], active: 0};
@@ -1634,6 +1691,170 @@ if($('mAgent')) $('mAgent').onclick = () => { openMenu(false); cfg.agent = !cfg.
 if($('agentOff')) $('agentOff').onclick = () => { cfg.agent = false; saveCfg(); applyAgent(); };
 applyAgent();
 
+/* ---------- 3.0: projeto como contexto ---------- */
+function applyCtx(){
+  const on = !!cfg.ctx;
+  if($('ctxBar')) $('ctxBar').hidden = !on;
+  if($('mCtx')) $('mCtx').classList.toggle('pri', on);
+  if(on && $('ctxInfo')){ const st = ctxStats(); $('ctxInfo').textContent = `«${proj.name}» · ${st.n} arquivo(s) · ${st.kb ? st.kb + ' KB' : '<1 KB'}`; }
+}
+function toggleCtx(force){
+  cfg.ctx = force === undefined ? !cfg.ctx : !!force; saveCfg(); applyCtx();
+  if(cfg.ctx && !ctxStats().n) toast('📎 Ligado — o projeto ainda está vazio. Abra o terminal e crie seus arquivos.');
+  else toast(cfg.ctx ? '📎 A Iara agora lê o projeto «' + proj.name + '»' : 'Projeto fora do contexto');
+}
+if($('mCtx')) $('mCtx').onclick = () => { openMenu(false); toggleCtx(); };
+if($('ctxOff')) $('ctxOff').onclick = () => toggleCtx(false);
+applyCtx();
+
+/* ---------- 3.0: diff e aplicar mudanças ---------- */
+function lineDiff(a, b){
+  const A = a.split('\n'), B = b.split('\n');
+  let s0 = 0; while(s0 < A.length && s0 < B.length && A[s0] === B[s0]) s0++;
+  let e = 0; while(e < A.length - s0 && e < B.length - s0 && A[A.length - 1 - e] === B[B.length - 1 - e]) e++;
+  const a1 = A.slice(s0, A.length - e), b1 = B.slice(s0, B.length - e);
+  const n = a1.length, m = b1.length; let mid = [];
+  if(n * m > 4e6){ a1.forEach(x => mid.push(['-', x])); b1.forEach(x => mid.push(['+', x])); }
+  else {
+    const L = Array.from({length: n + 1}, () => new Uint32Array(m + 1));
+    for(let i = n - 1; i >= 0; i--) for(let j = m - 1; j >= 0; j--) L[i][j] = a1[i] === b1[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+    let i = 0, j = 0;
+    while(i < n && j < m){ if(a1[i] === b1[j]){ mid.push([' ', a1[i]]); i++; j++; } else if(L[i + 1][j] >= L[i][j + 1]) mid.push(['-', a1[i++]]); else mid.push(['+', b1[j++]]); }
+    while(i < n) mid.push(['-', a1[i++]]); while(j < m) mid.push(['+', b1[j++]]);
+  }
+  return A.slice(0, s0).map(x => [' ', x]).concat(mid, A.slice(A.length - e).map(x => [' ', x]));
+}
+function diffHtml(ops){
+  const keep = new Array(ops.length).fill(false);
+  ops.forEach((o, i) => { if(o[0] !== ' ') for(let k = Math.max(0, i - 3); k <= Math.min(ops.length - 1, i + 3); k++) keep[k] = true; });
+  let out = '', gap = 0, ln = 0;
+  ops.forEach((o, i) => {
+    if(o[0] !== '+') ln++;
+    if(!keep[i]){ gap++; return; }
+    if(gap){ out += `<div class="dg">⋯ ${gap} linha(s) iguais</div>`; gap = 0; }
+    const cls = o[0] === '+' ? 'da' : o[0] === '-' ? 'dr' : '';
+    out += `<div class="${cls}"><i>${o[0] === '+' ? '+' : ln}</i>${esc(o[1]) || ' '}</div>`;
+  });
+  if(gap) out += `<div class="dg">⋯ ${gap} linha(s) iguais</div>`;
+  return out;
+}
+function findProjFile(name){
+  const files = proj.files; const base = name.split('/').pop();
+  return files.find(f => f.name === name) || files.find(f => f.name.split('/').pop() === base) || null;
+}
+function projectChanges(list){
+  return list.map(f => {
+    const ex = findProjFile(f.name);
+    if(ex && ex.code === f.code) return null;
+    return {name: ex ? ex.name : f.name, code: f.code, old: ex ? ex.code : null};
+  }).filter(Boolean);
+}
+let diffPending = [], diffMsgT = 0, undoSnap = null;
+function openDiff(changes, msgT){
+  diffPending = changes; diffMsgT = msgT;
+  let add = 0, del = 0, novos = 0;
+  $('diffList').innerHTML = changes.map((ch, i) => {
+    if(ch.old === null){ novos++; const n = ch.code.split('\n').length; add += n;
+      return `<div class="dfile"><label><input type="checkbox" data-i="${i}" checked><span class="nm">${esc(ch.name)}</span><span class="dstat"><span class="n">novo</span> <span class="a">+${n}</span></span></label><div class="dview">${ch.code.split('\n').slice(0, 400).map((l, k) => `<div class="da"><i>${k + 1}</i>${esc(l) || ' '}</div>`).join('')}</div></div>`; }
+    const ops = lineDiff(ch.old, ch.code); const a = ops.filter(o => o[0] === '+').length, r = ops.filter(o => o[0] === '-').length; add += a; del += r;
+    return `<div class="dfile"><label><input type="checkbox" data-i="${i}" checked><span class="nm">${esc(ch.name)}</span><span class="dstat"><span class="a">+${a}</span> <span class="r">−${r}</span></span></label><div class="dview">${diffHtml(ops)}</div></div>`;
+  }).join('');
+  $('diffSum').textContent = `${changes.length} arquivo(s) no projeto «${proj.name}»${novos ? ` · ${novos} novo(s)` : ''} · +${add} / −${del} linhas`;
+  if(!$('diffDlg').open) $('diffDlg').showModal();
+}
+if($('diffApply')) $('diffApply').onclick = () => {
+  const sel = [...$('diffList').querySelectorAll('input[data-i]')].filter(x => x.checked).map(x => diffPending[+x.dataset.i]);
+  if(!sel.length){ toast('Nenhum arquivo marcado'); return; }
+  try{ if($('term').classList.contains('on')) saveActive(); }catch(e){}
+  undoSnap = {projId: proj.id, t: diffMsgT, files: proj.files.map(f => ({name: f.name, code: f.code})), active: proj.active};
+  sel.forEach(ch => { const ex = proj.files.find(f => f.name === ch.name); if(ex) ex.code = ch.code; else proj.files.push({name: ch.name, code: ch.code}); });
+  reloadProject(); applyCtx(); $('diffDlg').close(); renderAll();
+  toast(`✓ ${sel.length} arquivo(s) aplicado(s) em «${proj.name}»`); vib();
+};
+function undoApply(){
+  if(!undoSnap) return;
+  const pr = projState.list.find(x => x.id === undoSnap.projId); if(!pr){ undoSnap = null; return; }
+  pr.files = undoSnap.files; pr.active = undoSnap.active; undoSnap = null;
+  if(projState.cur !== pr.id) projState.cur = pr.id;
+  reloadProject(); applyCtx(); renderAll(); toast('↶ Mudanças desfeitas');
+}
+
+/* ---------- 3.0: enviar pro GitHub ---------- */
+function ghErr(status, d){
+  const det = d && d.message ? ` (${d.message})` : '';
+  return ({401: 'Token inválido ou vencido.', 403: 'O token não tem permissão pra isso. Dê "Contents: Read and write" a ele.', 404: 'Repositório não encontrado (ou o token não tem acesso a ele).', 409: 'O repositório está vazio ou em conflito.', 422: 'O GitHub recusou os dados.'}[status] || ('Erro ' + status + ' no GitHub.')) + det;
+}
+async function ghPush(files, o, message, log){
+  const H = {'Authorization': 'Bearer ' + o.token, 'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28'};
+  const gh = async (path, opt) => {
+    const r = await fetch('https://api.github.com' + path, Object.assign({headers: Object.assign({'Content-Type': 'application/json'}, H)}, opt || {}));
+    const t = await r.text(); let d = null; try{ d = JSON.parse(t); }catch(_){}
+    if(!r.ok){ const e = new Error(ghErr(r.status, d)); e.status = r.status; throw e; }
+    return d;
+  };
+  const repo = o.repo.replace(/^https?:\/\/github\.com\//, '').replace(/\.git$/, '').replace(/^\/|\/$/g, '');
+  if(!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error('Repositório deve ser no formato usuário/nome.');
+  const branch = (o.branch || 'main').trim(), dir = (o.dir || '').trim().replace(/^\/+|\/+$/g, '');
+  const P = f => (dir ? dir + '/' : '') + f.name;
+  log('Conferindo o repositório…');
+  let info;
+  try{ info = await gh('/repos/' + repo); }
+  catch(e){
+    if(e.status !== 404) throw e;
+    const me = await gh('/user'); const [owner, name] = repo.split('/');
+    if(me.login.toLowerCase() !== owner.toLowerCase()) throw e;
+    log('Repositório não existe — criando ' + repo + ' (privado)…');
+    info = await gh('/user/repos', {method: 'POST', body: JSON.stringify({name, private: true, auto_init: true, description: 'Criado pela Iara'})});
+    await new Promise(r => setTimeout(r, 1500));
+  }
+  let baseSha = null, newBranch = false;
+  try{ baseSha = (await gh(`/repos/${repo}/git/ref/heads/${encodeURIComponent(branch)}`)).object.sha; }
+  catch(e){
+    if(e.status !== 404 && e.status !== 409) throw e;
+    try{ baseSha = (await gh(`/repos/${repo}/git/ref/heads/${encodeURIComponent(info.default_branch)}`)).object.sha; newBranch = true; }
+    catch(e2){
+      if(e2.status !== 404 && e2.status !== 409) throw e2;
+      log('Repositório vazio — criando o primeiro commit…');
+      const f0 = files[0];
+      await gh(`/repos/${repo}/contents/${P(f0).split('/').map(encodeURIComponent).join('/')}`, {method: 'PUT', body: JSON.stringify({message, branch, content: btoa(unescape(encodeURIComponent(f0.code)))})});
+      baseSha = (await gh(`/repos/${repo}/git/ref/heads/${encodeURIComponent(branch)}`)).object.sha;
+    }
+  }
+  const baseTree = (await gh(`/repos/${repo}/git/commits/${baseSha}`)).tree.sha;
+  log(`Enviando ${files.length} arquivo(s)…`);
+  const tree = await gh(`/repos/${repo}/git/trees`, {method: 'POST', body: JSON.stringify({base_tree: baseTree, tree: files.map(f => ({path: P(f), mode: '100644', type: 'blob', content: f.code}))})});
+  if(tree.sha === baseTree) return {repo, branch, same: true};
+  const commit = await gh(`/repos/${repo}/git/commits`, {method: 'POST', body: JSON.stringify({message, tree: tree.sha, parents: [baseSha]})});
+  if(newBranch) await gh(`/repos/${repo}/git/refs`, {method: 'POST', body: JSON.stringify({ref: 'refs/heads/' + branch, sha: commit.sha})});
+  else await gh(`/repos/${repo}/git/refs/heads/${encodeURIComponent(branch)}`, {method: 'PATCH', body: JSON.stringify({sha: commit.sha})});
+  return {repo, branch, sha: commit.sha};
+}
+function openGh(){
+  const g = cfg.gh || {};
+  $('ghRepo').value = g.repo || ''; $('ghBranch').value = g.branch || 'main'; $('ghDir').value = g.dir || ''; $('ghToken').value = g.token || '';
+  $('ghMsg').value = 'Atualizado pela Iara — ' + proj.name; $('ghLog').textContent = '';
+  if($('projDlg').open) $('projDlg').close();
+  $('ghDlg').showModal();
+}
+if($('projGh')) $('projGh').onclick = openGh;
+if($('ghSend')) $('ghSend').onclick = async () => {
+  const b = $('ghSend'); if(b.disabled) return;
+  const o = {repo: $('ghRepo').value.trim(), branch: $('ghBranch').value.trim() || 'main', dir: $('ghDir').value.trim(), token: $('ghToken').value.trim()};
+  if(!o.repo || !o.token){ $('ghLog').textContent = 'Preencha o repositório e o token.'; return; }
+  cfg.gh = o; saveCfg();
+  try{ if($('term').classList.contains('on')) saveActive(); }catch(e){}
+  const files = proj.files.filter(f => f.name && f.code != null);
+  if(!files.length){ $('ghLog').textContent = 'O projeto está vazio.'; return; }
+  const lines = []; const log = t => { lines.push(t); $('ghLog').textContent = lines.join('\n'); };
+  b.disabled = true; b.textContent = 'Enviando…';
+  try{
+    const r = await ghPush(files, o, $('ghMsg').value.trim() || 'Atualizado pela Iara', log);
+    if(r.same) log('✓ Nada mudou — o GitHub já está igual ao projeto.');
+    else { log(`✓ Pronto! Commit ${r.sha.slice(0, 7)} em ${r.branch}.`); $('ghLog').insertAdjacentHTML('beforeend', `\n<a href="https://github.com/${esc(r.repo)}/commit/${esc(r.sha)}" target="_blank" rel="noopener">Ver no GitHub ↗</a>`); vib(); }
+  }catch(e){ log('✗ ' + (e instanceof TypeError ? 'Sem conexão com o GitHub.' : e.message)); }
+  b.disabled = false; b.textContent = 'Enviar arquivos';
+};
+
 async function maybeAgent(){
   if(!cfg.agent || busy) return;
   const c = current(); if(!c) return;
@@ -1702,9 +1923,9 @@ if($('aboutShare')) $('aboutShare').onclick = async () => {
   catch(e){}
 };
 
-function closeWelcome(){ try{ ls.set('iara_seen_v2', 1); }catch(e){} const d = $('welcomeDlg'); if(d && d.open) d.close(); }
+function closeWelcome(){ try{ ls.set('iara_seen_v3', 1); }catch(e){} const d = $('welcomeDlg'); if(d && d.open) d.close(); }
 if($('welcomeGo')) $('welcomeGo').onclick = closeWelcome;
-if($('welcomeDlg')) $('welcomeDlg').addEventListener('close', () => { try{ ls.set('iara_seen_v2', 1); }catch(e){} });
+if($('welcomeDlg')) $('welcomeDlg').addEventListener('close', () => { try{ ls.set('iara_seen_v3', 1); }catch(e){} });
 
 /* não deixar um erro inesperado travar o app em silêncio */
 let errShown = 0;
@@ -1811,6 +2032,8 @@ const CMDS = [
   {g: 'Ações', ic: '📂', t: 'Projetos', k: 'zip arquivos', f: () => { openTerm(); $('termProjBtn').click(); }},
   {g: 'Ações', ic: '📚', t: 'Exemplos de código', k: 'snippets salvos', f: () => { openTerm(); openExamples(); }},
   {g: 'Ações', ic: '🤖', t: () => cfg.agent ? 'Desligar modo agente' : 'Ligar modo agente', k: 'agente automatico', f: () => toggleAgent()},
+  {g: 'Ações', ic: '📎', t: () => cfg.ctx ? 'Tirar projeto do contexto' : 'Usar projeto como contexto', k: 'arquivos ler contexto', f: () => toggleCtx()},
+  {g: 'Ações', ic: '⬆', t: 'Enviar projeto pro GitHub', k: 'commit push git repositorio', f: () => openGh()},
   {g: 'Ações', ic: '⚡', t: 'Atalhos de texto', k: 'prompts', f: () => openSnips()},
   {g: 'IA', ic: '✦', t: 'Trocar IA e modo', k: 'deepseek gpt claude gemini modelo pro', f: () => openSheet()},
   {g: 'IA', ic: '🔑', t: 'Chaves de API', k: 'key token', f: () => openCfg('keys')},
@@ -1965,8 +2188,33 @@ if(SR && !TEST){
 /* ---------- falar com as IAs ---------- */
 function sysPrompt(){
   const m = MODES[cfg.mode] || MODES.normal;
-  return `Você se chama ${aiName()} e é uma assistente de IA dentro de um app pessoal.\n` + BASE_PROMPT + (m.p ? '\n\n' + m.p : '') + (cfg.instr.trim() ? '\n\nInstruções da pessoa:\n' + cfg.instr.trim() : '');
+  return `Você se chama ${aiName()} e é uma assistente de IA dentro de um app pessoal.\n` + BASE_PROMPT + (m.p ? '\n\n' + m.p : '') + (cfg.instr.trim() ? '\n\nInstruções da pessoa:\n' + cfg.instr.trim() : '') + projectContext();
 }
+const CTX_MAX = 60000;
+function projectContext(){
+  if(!cfg.ctx) return '';
+  try{ if($('term') && $('term').classList.contains('on')) saveActive(); }catch(e){}
+  const files = (proj && proj.files || []).filter(f => (f.code || '').trim());
+  if(!files.length) return '';
+  let total = 0, cut = 0; const parts = [];
+  for(const f of files){
+    const body = String(f.code); if(total + body.length > CTX_MAX){ cut++; continue; }
+    total += body.length; parts.push('```' + (extLang(f.name) === 'text' ? '' : extLang(f.name) + ' ') + f.name + '\n' + body + '\n```');
+  }
+  return `\n\nPROJETO ABERTO: "${proj.name}" (${files.length} arquivo(s)). Estes são os arquivos atuais do projeto da pessoa — use-os como contexto:\n\n` + parts.join('\n\n') +
+    (cut ? `\n\n(${cut} arquivo(s) grande(s) ficaram de fora por tamanho.)` : '') +
+    '\n\nQuando alterar ou criar arquivos do projeto, devolva CADA arquivo alterado COMPLETO (nunca só um trecho) num bloco de código com o nome do arquivo na linha de abertura, assim: ```python main.py — o app mostra a diferença e a pessoa aplica com um toque. Não repita arquivos que não mudaram.';
+}
+function ctxStats(){ const files = (proj && proj.files || []).filter(f => (f.code || '').trim()); return {n: files.length, kb: Math.round(files.reduce((t, f) => t + f.code.length, 0) / 1024)}; }
+async function modelFor(pk){
+  if(pk === cfg.provider) return ensureModel();
+  if(cfg.models[pk]) return cfg.models[pk];
+  if(PROV[pk].def) return PROV[pk].def;
+  const list = await listModels(pk, cfg.keys[pk], cfg.base);
+  if(!list.length) throw new Error('Sem modelos em ' + PROV[pk].n);
+  cfg.lists[pk] = list; cfg.models[pk] = pickModel(pk, list); saveCfg(); return cfg.models[pk];
+}
+function canFailover(e){ return e instanceof TypeError || e.status === 429 || e.status === 402 || e.status === 529 || (e.status >= 500 && e.status < 600); }
 function apiBase(pk){ return (pk === 'custom' ? (cfg.base || '') : PROV[pk].base).replace(/\/+$/, ''); }
 function authHeaders(pk, key){
   if(PROV[pk].kind === 'anthropic') return {'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true'};
@@ -2021,7 +2269,7 @@ function httpError(status, text, pk){
   const n = PROV[pk].n;
   const msg = {400: 'A IA recusou o pedido (erro 400). Se mandou foto, talvez esse modelo não aceite imagens.', 401: `Chave da API inválida pra ${n}. Confira em Ajustes.`, 402: `Sem saldo na conta ${n}. Coloque créditos na plataforma.`, 403: `Acesso negado pela ${n}. Confira a chave e o modelo.`, 404: 'Modelo não encontrado. Escolha outro nos Ajustes (toque em Carregar modelos).', 413: 'Os anexos ficaram grandes demais. Mande menos fotos de uma vez.', 429: 'Muitas mensagens seguidas ou limite do plano atingido. Espere um pouco e tente de novo.'}[status];
   let detail = ''; try{ const j = JSON.parse(text); detail = (j.error && (j.error.message || j.error)) || j.message || ''; }catch(_){ detail = text.slice(0, 200); }
-  return new Error((msg || 'Erro ' + status) + (detail && typeof detail === 'string' ? '\n(' + detail.slice(0, 220) + ')' : ''));
+  const err = new Error((msg || 'Erro ' + status) + (detail && typeof detail === 'string' ? '\n(' + detail.slice(0, 220) + ')' : '')); err.status = status; return err;
 }
 async function callOAI(pk, model, hist, signal, onText, onThink){
   const hasImg = hist.some(m => Array.isArray(m.content));
@@ -2093,11 +2341,12 @@ async function generate(){
   const c = current(); if(!c) return;
   const el = bubble('ai'); el.innerHTML = DOTS; const genAv = el.parentElement.querySelector('.av'); if(genAv) genAv.classList.add('gen'); down();
   busy = new AbortController(); setBusy(true); lastFinish = '';
-  let answer = '', thought = '', raf = 0, failed = false, by = '';
+  let answer = '', thought = '', raf = 0, failed = false, by = '', fb = '';
+  const t0 = performance.now(); let tFirst = 0;
   const paint = () => { raf = 0;
     el.innerHTML = (thought && cfg.showThink ? `<div class="think">${esc(thought)}</div>` : '') + (answer ? md(answer) : DOTS);
     if(main.scrollHeight - main.scrollTop - main.clientHeight < 160) down(); };
-  const tick = () => { if(!raf) raf = requestAnimationFrame(paint); };
+  const tick = () => { if(!tFirst && answer) tFirst = performance.now(); if(!raf) raf = requestAnimationFrame(paint); };
   try{
     if(TEST){
       const sample = await claude.use('sample');
@@ -2114,10 +2363,25 @@ async function generate(){
       const r = await sample(c.msgs.length ? hist : [{role: 'user', content: sysPrompt()}], opts);
       answer = r.text || answer; by = 'Claude (teste)';
     } else {
-      const pk = cfg.provider, model = await ensureModel(), hist = apiHistory(c);
-      const call = PROV[pk].kind === 'anthropic' ? callAnthropic : callOAI;
-      const used = await call(pk, model, hist, busy.signal, t => { answer += t; tick(); }, t => { thought += t; tick(); });
-      by = PROV[pk].n.replace(/ \(.*\)/, '') + ' · ' + used;
+      const hist = apiHistory(c);
+      const order = [cfg.provider].concat(cfg.failover ? Object.keys(PROV).filter(k => k !== cfg.provider && k !== 'custom' && cfg.keys[k]) : []);
+      let lastErr = null;
+      for(const pk of order){
+        try{
+          const model = await modelFor(pk);
+          const call = PROV[pk].kind === 'anthropic' ? callAnthropic : callOAI;
+          const used = await call(pk, model, hist, busy.signal, t => { answer += t; tick(); }, t => { thought += t; tick(); });
+          by = PROV[pk].n.replace(/ \(.*\)/, '') + ' · ' + used;
+          if(pk !== cfg.provider) fb = PROV[cfg.provider].n.replace(/ \(.*\)/, '') + ' falhou';
+          lastErr = null; break;
+        }catch(e){
+          if(e.name === 'AbortError' || answer || !canFailover(e)) throw e;
+          lastErr = e;
+          const nx = order[order.indexOf(pk) + 1];
+          if(nx){ el.innerHTML = `<p class="hint">${esc(PROV[pk].n)} não respondeu. Tentando ${esc(PROV[nx].n)}…</p>` + DOTS; }
+        }
+      }
+      if(lastErr) throw lastErr;
     }
   }catch(e){
     if(e.name !== 'AbortError' && e.code !== 'aborted'){
@@ -2132,7 +2396,9 @@ async function generate(){
   if(raf) cancelAnimationFrame(raf);
   busy = null; setBusy(false);
   if(answer){
-    c.msgs.push({role: 'assistant', content: answer, by, t: Date.now(), cut: lastFinish === 'length' || lastFinish === 'max_tokens'}); c.ts = Date.now(); save(); vib();
+    const secs = (performance.now() - t0) / 1000, gen = tFirst ? (performance.now() - tFirst) / 1000 : secs;
+    const stat = secs.toFixed(1).replace('.', ',') + ' s' + (gen > 0.3 ? ' · ' + Math.round(estTokens(answer) / gen) + ' tok/s' : '');
+    c.msgs.push({role: 'assistant', content: answer, by, stat, fb, t: Date.now(), cut: lastFinish === 'length' || lastFinish === 'max_tokens'}); c.ts = Date.now(); save(); vib();
     if(cfg.preload && /```(python|py)\b/.test(answer)) setTimeout(() => getPy().catch(() => {}), 300);
     if(cfg.autoSpeak && !failed) speak(answer, null);
     if(!TEST){ const inTok = estTokens(sysPrompt()) + c.msgs.slice(0, -1).reduce((t, m) => t + estTokens(typeof m.content === 'string' ? m.content : ''), 0); addUsage((by.split(' · ').pop()) || cfg.models[cfg.provider] || 'modelo', inTok, estTokens(answer)); }
@@ -2327,7 +2593,7 @@ function openCfg(tab, prov){
   $('iaProv').hidden = TEST;
   fillProv(); fillLook(); fillKeys(); fillPriv();
   $('cThink').checked = draft.think; $('cName').value = draft.name; $('cInstr').value = draft.instr;
-  $('cEnter').checked = draft.enter; $('cSpeak').checked = draft.autoSpeak; $('cVib').checked = draft.vibrate; $('cShowThink').checked = draft.showThink; $('cRun').checked = draft.preload; $('cQuick').checked = draft.quick;
+  $('cEnter').checked = draft.enter; $('cSpeak').checked = draft.autoSpeak; $('cVib').checked = draft.vibrate; $('cShowThink').checked = draft.showThink; $('cRun').checked = draft.preload; $('cFail').checked = draft.failover !== false; $('cQuick').checked = draft.quick;
   const nMsgs = chats.reduce((s, c) => s + c.msgs.length, 0);
   $('cStats').textContent = `${chats.filter(c => c.msgs.length).length} conversas e ${nMsgs} mensagens guardadas neste aparelho.`;
   $('bkBtns').hidden = TEST; $('cDataMsg').textContent = TEST ? 'O backup funciona no app instalado.' : 'O backup salva todas as conversas, fotos e arquivos num arquivo .json. As chaves de API não vão junto.';
@@ -2340,7 +2606,7 @@ $('dData').onclick = () => openCfg('data');
 $('save').onclick = () => {
   if(curTab === 'ia') stash();
   Object.assign(draft, {think: $('cThink').checked, name: $('cName').value.trim().slice(0, 24) || 'Iara', instr: $('cInstr').value,
-    glow: $('cGlow').checked, quick: $('cQuick').checked, autoLock: $('cAutoLock').checked, enter: $('cEnter').checked, autoSpeak: $('cSpeak').checked, vibrate: $('cVib').checked, showThink: $('cShowThink').checked, preload: $('cRun').checked});
+    glow: $('cGlow').checked, quick: $('cQuick').checked, autoLock: $('cAutoLock').checked, enter: $('cEnter').checked, autoSpeak: $('cSpeak').checked, vibrate: $('cVib').checked, showThink: $('cShowThink').checked, preload: $('cRun').checked, failover: $('cFail').checked});
   if(!TEST && !draft.keys[draft.provider] && cfg.keys[cfg.provider]) draft.provider = cfg.provider;
   cfg = draft; saveCfg(); applyLook(); dlg.close(); renderAll();
 };
@@ -2427,7 +2693,7 @@ applyLook();
   if(!chats.some(c => c.id === cur)) cur = (chats.slice().sort((a, b) => b.ts - a.ts)[0] || {}).id || null;
   ready = true;
   renderAll();
-  if(!ls.get('iara_seen_v2') && $('welcomeDlg')){ try{ $('welcomeDlg').showModal(); }catch(e){} }
+  if(!ls.get('iara_seen_v3') && $('welcomeDlg')){ try{ $('welcomeDlg').showModal(); }catch(e){} }
 })();
 /* Botão voltar do Android: fecha o que estiver aberto antes de sair */
 window.iaraBack = function(){
