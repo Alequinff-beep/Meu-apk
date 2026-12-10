@@ -1,10 +1,9 @@
-## Iara 3.0 Pro
+## Iara 3.1 — trabalha em segundo plano
 
-- **Projeto como contexto**: a Iara lê todos os arquivos do seu projeto antes de responder (menu 📎 ou paleta de comandos)
-- **Revisar e aplicar mudanças**: quando a Iara altera arquivos, aparece o diff linha a linha (verde = entrou, vermelho = saiu). Você escolhe o que aplicar e pode desfazer
-- **Enviar pro GitHub**: em Projetos → "Enviar pro GitHub" faz o commit do projeto direto do celular (cria o repositório se não existir)
-- **Nunca fica sem resposta**: se a IA escolhida cair, ficar sem saldo ou atingir o limite, outra que tenha chave assume sozinha
-- **6 modos profissionais**: Revisor de código, Depurador, Arquiteto, Testes, Documentador e Código seguro
-- **Velocidade na tela**: tempo de resposta e tokens por segundo embaixo de cada resposta
+- **Continua pensando com o app fechado**: mande a pergunta e vá fazer outra coisa. Enquanto ela trabalha aparece "Iara está pensando…" na barra de notificações, com o progresso e um botão **Parar**
+- **Avisa quando termina**: chega uma notificação "✓ Código pronto" (ou "Iara respondeu") com o começo da resposta. Toque nela para abrir direto na conversa
+- **Modo agente também avisa**: se ela testou o código e rodou sem erro, a notificação diz "Código pronto e testado"
+- Na primeira vez o Android pede permissão para mostrar notificações: toque em **Permitir**
+- Dá para desligar em Ajustes → "Me avisar com notificação quando a Iara terminar"
 
-Baixe o arquivo **Iara-v3.0.0.apk** abaixo e instale por cima da versão anterior.
+Baixe o **Iara-v3.1.0.apk** abaixo e instale por cima da versão anterior.

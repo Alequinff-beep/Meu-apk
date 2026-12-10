@@ -545,6 +545,7 @@ h4{font:600 15px Outfit,sans-serif;margin:18px 0 8px}
       <label class="chk"><input id="cShowThink" type="checkbox"> Mostrar o raciocínio da IA quando houver</label>
       <label class="chk"><input id="cQuick" type="checkbox"> Mostrar respostas rápidas (Continue, Explique melhor…)</label>
       <label class="chk"><input id="cRun" type="checkbox"> Preparar o Python assim que vier código (abre mais rápido)</label>
+      <label class="chk"><input id="cNotif" type="checkbox"> Me avisar com notificação quando a Iara terminar (ela continua trabalhando com o app fechado)</label>
       <label class="chk"><input id="cFail" type="checkbox"> Se a IA cair ou ficar sem saldo, tentar outra que tenha chave (sozinha)</label>
     </section>
     <section class="tab" data-p="data" hidden>
@@ -625,7 +626,7 @@ h4{font:600 15px Outfit,sans-serif;margin:18px 0 8px}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
 <script>
 {
-const VERSION = '3.0';
+const VERSION = '3.1';
 const TEST = !!(window.claude && typeof window.claude.use === 'function') || /claude/.test(location.hostname);
 const ANDROID = !!window.IaraAndroid;
 if(ANDROID){
@@ -717,7 +718,7 @@ const P = TEST ? 'dst_' : 'ds_';
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const titleOf = s => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > 42 ? s.slice(0, 40) + '…' : (s || 'Nova conversa'); };
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const DEF = {v:5, provider:'deepseek', keys:{}, models:{}, lists:{}, base:'', think:false, instr:'', name:'Iara', mode:'dev', temp:null, theme:'cyber', accent:'#f97316', accentB:'#a855f7', font:'m', glow:true, enter:true, autoSpeak:false, vibrate:true, showThink:true, preload:true, codeKb:false, quick:true, snips:null, pinHash:'', pinLen:0, autoLock:true, agent:false, bubble:'round', dense:'off', codeFont:'jb', ctx:false, failover:true, gh:{token:'', repo:'', branch:'main', dir:''}};
+const DEF = {v:5, provider:'deepseek', keys:{}, models:{}, lists:{}, base:'', think:false, instr:'', name:'Iara', mode:'dev', temp:null, theme:'cyber', accent:'#f97316', accentB:'#a855f7', font:'m', glow:true, enter:true, autoSpeak:false, vibrate:true, showThink:true, preload:true, codeKb:false, quick:true, snips:null, pinHash:'', pinLen:0, autoLock:true, agent:false, bubble:'round', dense:'off', codeFont:'jb', ctx:false, failover:true, notify:true, gh:{token:'', repo:'', branch:'main', dir:''}};
 let cfg = (() => {
   const raw = ls.get(P + 'cfg', {}) || {};
   const c = Object.assign({}, DEF, raw);
@@ -1856,18 +1857,18 @@ if($('ghSend')) $('ghSend').onclick = async () => {
 };
 
 async function maybeAgent(){
-  if(!cfg.agent || busy) return;
+  if(!cfg.agent || busy){ bgEnd(null); return; }
   const c = current(); if(!c) return;
   const last = c.msgs[c.msgs.length - 1];
   if(!last || last.role !== 'assistant'){ return; }
   const block = firstRunnable(last.content);
-  if(!block){ c.agentIter = 0; save(); return; }
-  if((c.agentIter || 0) >= AGENT_MAX){ c.agentIter = 0; save(); return; }
+  if(!block){ c.agentIter = 0; save(); bgEnd(doneNotif(c, last.content, false)); return; }
+  if((c.agentIter || 0) >= AGENT_MAX){ c.agentIter = 0; save(); bgEnd(doneNotif(c, last.content, false)); return; }
   const res = await runHeadless(block.lang, block.code);
   c.msgs.push({role: 'run', lang: block.lang, output: res.output, ok: res.ok, t: Date.now()});
   save(); renderAll();
-  if(res.ok){ c.agentIter = 0; save(); return; }
-  if(/bloqu|versão de teste|demorou demais|baixar o Python|não é executável/i.test(res.output)){ c.agentIter = 0; save(); return; }
+  if(res.ok){ c.agentIter = 0; save(); bgEnd({title: '✓ Código pronto e testado — ' + aiName(), body: 'Rodou sem erro' + (c.title ? ' · ' + c.title : ''), chat: c.id}); return; }
+  if(/bloqu|versão de teste|demorou demais|baixar o Python|não é executável/i.test(res.output)){ c.agentIter = 0; save(); bgEnd(doneNotif(c, last.content, false)); return; }
   c.agentIter = (c.agentIter || 0) + 1; save();
   const fix = 'O código deu este erro ao rodar:\n```\n' + res.output + '\n```\nCorrija e mande o código completo de novo.';
   c.msgs.push({role: 'user', content: fix, show: fix, auto: true, t: Date.now()});
@@ -2337,16 +2338,69 @@ function send(text){
 }
 function setBusy(on){ $('icSend').hidden = on; $('icStop').hidden = !on; $('send').setAttribute('aria-label', on ? 'Parar' : 'Enviar'); }
 
+/* ---------- 3.1: segundo plano + notificação ---------- */
+let bgOn = false, bgTimer = 0;
+function cleanPreview(t){
+  return String(t || '').replace(/```[\s\S]*?```/g, ' [código] ').replace(/[#*_`>|]/g, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/\s+/g, ' ').trim().slice(0, 160);
+}
+function askNotifyOnce(){
+  if(!cfg.notify || ls.get('iara_notif_asked', false)) return;
+  ls.set('iara_notif_asked', true);
+  try{
+    if(ANDROID){ if(IaraAndroid.askNotify) IaraAndroid.askNotify(); }
+    else if(!TEST && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
+  }catch(e){}
+}
+function bgStart(c){
+  if(!ANDROID || !cfg.notify) return;
+  const q = cleanPreview((c.msgs.filter(m => m.role === 'user').pop() || {}).show || (c.msgs.filter(m => m.role === 'user').pop() || {}).content || '');
+  try{ IaraAndroid.workStart(aiName() + ' está pensando…', q ? 'Em: ' + q.slice(0, 80) : 'Você pode sair do app, eu aviso quando terminar.'); bgOn = true; }catch(e){}
+}
+function bgProgress(txt){
+  if(!bgOn) return;
+  const now = Date.now(); if(now - bgTimer < 1500) return; bgTimer = now;
+  try{ IaraAndroid.workProgress(txt); }catch(e){}
+}
+function bgEnd(notif){
+  const c = current();
+  if(ANDROID){
+    try{ if(notif && cfg.notify) IaraAndroid.notifyDone(notif.title, notif.body, notif.chat || ''); }catch(e){}
+    try{ if(bgOn) IaraAndroid.workEnd(); }catch(e){}
+    bgOn = false; return;
+  }
+  if(!notif || !cfg.notify || TEST || document.visibilityState !== 'hidden') return;
+  try{
+    if(!('Notification' in window) || Notification.permission !== 'granted') return;
+    const opt = {body: notif.body, icon: 'icon-192.png', badge: 'icon-192.png', tag: 'iara-done', renotify: true, data: {chat: notif.chat || ''}};
+    if(navigator.serviceWorker && navigator.serviceWorker.controller) navigator.serviceWorker.ready.then(r => r.showNotification(notif.title, opt)).catch(() => new Notification(notif.title, opt));
+    else { const n = new Notification(notif.title, opt); n.onclick = () => { window.focus(); iaraOpenChat(notif.chat); n.close(); }; }
+  }catch(e){}
+}
+function doneNotif(c, answer, failed, errMsg){
+  if(failed) return {title: aiName() + ' teve um problema', body: cleanPreview(errMsg) || 'Toque para ver o que aconteceu.', chat: c && c.id};
+  const code = /```/.test(answer);
+  return {title: code ? '✓ Código pronto — ' + aiName() : '✓ ' + aiName() + ' respondeu', body: cleanPreview(answer) || (c && c.title) || 'Toque para ver a resposta.', chat: c && c.id};
+}
+window.iaraOpenChat = function(id){
+  if(!id || !chats.some(c => c.id === id)) return;
+  if(cur !== id){ cur = id; save(); }
+  if($('drawer') && $('drawer').classList.contains('on')) drawer(false);
+  renderAll(); setTimeout(down, 50);
+};
+window.iaraStop = function(){ if(busy) busy.abort(); const c = current(); if(c){ c.agentIter = 0; save(); } bgEnd(null); };
+if(navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', e => { if(e.data && e.data.openChat) iaraOpenChat(e.data.openChat); });
+
 async function generate(){
   const c = current(); if(!c) return;
   const el = bubble('ai'); el.innerHTML = DOTS; const genAv = el.parentElement.querySelector('.av'); if(genAv) genAv.classList.add('gen'); down();
-  busy = new AbortController(); setBusy(true); lastFinish = '';
+  busy = new AbortController(); setBusy(true); lastFinish = ''; askNotifyOnce(); bgStart(c);
   let answer = '', thought = '', raf = 0, failed = false, by = '', fb = '';
   const t0 = performance.now(); let tFirst = 0;
   const paint = () => { raf = 0;
     el.innerHTML = (thought && cfg.showThink ? `<div class="think">${esc(thought)}</div>` : '') + (answer ? md(answer) : DOTS);
     if(main.scrollHeight - main.scrollTop - main.clientHeight < 160) down(); };
-  const tick = () => { if(!tFirst && answer) tFirst = performance.now(); if(!raf) raf = requestAnimationFrame(paint); };
+  const tick = () => { if(!tFirst && answer) tFirst = performance.now(); bgProgress(answer ? 'Escrevendo… ' + answer.length.toLocaleString('pt-BR') + ' caracteres' : 'Pensando…'); if(!raf) raf = requestAnimationFrame(paint); };
+  let errMsg = '', aborted = false;
   try{
     if(TEST){
       const sample = await claude.use('sample');
@@ -2384,13 +2438,14 @@ async function generate(){
       if(lastErr) throw lastErr;
     }
   }catch(e){
+    if(e.name === 'AbortError' || e.code === 'aborted') aborted = true;
     if(e.name !== 'AbortError' && e.code !== 'aborted'){
       failed = true;
       let m = e.message || String(e);
       if(e instanceof TypeError) m = `Não consegui falar com ${TEST ? 'a IA' : PROV[cfg.provider].n}. Verifique a internet. Se continuar, essa IA pode não aceitar conexões direto do app — tente outra em "Trocar IA".`;
       if(e.code === 'not_granted') m = 'Você precisa permitir que a página use o Claude.';
       if(e.code === 'rate_limited') m = 'Muitas mensagens seguidas. Espere um pouco e tente de novo.';
-      el.innerHTML = (answer ? md(answer) : '') + `<p class="err">${esc(m).replace(/\n/g, '<br>')}</p>`;
+      errMsg = m; el.innerHTML = (answer ? md(answer) : '') + `<p class="err">${esc(m).replace(/\n/g, '<br>')}</p>`;
     }
   }
   if(raf) cancelAnimationFrame(raf);
@@ -2405,7 +2460,9 @@ async function generate(){
   }
   if(!failed) renderAll();
   else { const r = document.createElement('div'); r.className = 'acts'; const b = document.createElement('button'); b.type = 'button'; b.className = 'link'; b.textContent = 'Tentar de novo'; b.onclick = () => { renderAll(); generate(); }; const s = document.createElement('button'); s.type = 'button'; s.className = 'link'; s.textContent = 'Trocar IA'; s.onclick = openSheet; r.append(b, s); chat.appendChild(r); down(); }
-  if(answer && cfg.agent && !failed) maybeAgent();
+  const agentNext = answer && cfg.agent && !failed && !aborted && firstRunnable(answer) && (c.agentIter || 0) < AGENT_MAX;
+  if(agentNext){ bgProgress('Testando o código…'); maybeAgent(); }
+  else bgEnd(aborted || (!answer && !failed) ? null : doneNotif(c, answer, failed, errMsg));
 }
 
 function grow(){ ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 200) + 'px'; }
@@ -2593,7 +2650,7 @@ function openCfg(tab, prov){
   $('iaProv').hidden = TEST;
   fillProv(); fillLook(); fillKeys(); fillPriv();
   $('cThink').checked = draft.think; $('cName').value = draft.name; $('cInstr').value = draft.instr;
-  $('cEnter').checked = draft.enter; $('cSpeak').checked = draft.autoSpeak; $('cVib').checked = draft.vibrate; $('cShowThink').checked = draft.showThink; $('cRun').checked = draft.preload; $('cFail').checked = draft.failover !== false; $('cQuick').checked = draft.quick;
+  $('cEnter').checked = draft.enter; $('cSpeak').checked = draft.autoSpeak; $('cVib').checked = draft.vibrate; $('cShowThink').checked = draft.showThink; $('cRun').checked = draft.preload; $('cFail').checked = draft.failover !== false; $('cNotif').checked = draft.notify !== false; $('cQuick').checked = draft.quick;
   const nMsgs = chats.reduce((s, c) => s + c.msgs.length, 0);
   $('cStats').textContent = `${chats.filter(c => c.msgs.length).length} conversas e ${nMsgs} mensagens guardadas neste aparelho.`;
   $('bkBtns').hidden = TEST; $('cDataMsg').textContent = TEST ? 'O backup funciona no app instalado.' : 'O backup salva todas as conversas, fotos e arquivos num arquivo .json. As chaves de API não vão junto.';
@@ -2606,9 +2663,10 @@ $('dData').onclick = () => openCfg('data');
 $('save').onclick = () => {
   if(curTab === 'ia') stash();
   Object.assign(draft, {think: $('cThink').checked, name: $('cName').value.trim().slice(0, 24) || 'Iara', instr: $('cInstr').value,
-    glow: $('cGlow').checked, quick: $('cQuick').checked, autoLock: $('cAutoLock').checked, enter: $('cEnter').checked, autoSpeak: $('cSpeak').checked, vibrate: $('cVib').checked, showThink: $('cShowThink').checked, preload: $('cRun').checked, failover: $('cFail').checked});
+    glow: $('cGlow').checked, quick: $('cQuick').checked, autoLock: $('cAutoLock').checked, enter: $('cEnter').checked, autoSpeak: $('cSpeak').checked, vibrate: $('cVib').checked, showThink: $('cShowThink').checked, preload: $('cRun').checked, failover: $('cFail').checked, notify: $('cNotif').checked});
   if(!TEST && !draft.keys[draft.provider] && cfg.keys[cfg.provider]) draft.provider = cfg.provider;
   cfg = draft; saveCfg(); applyLook(); dlg.close(); renderAll();
+  if(cfg.notify){ ls.set('iara_notif_asked', false); askNotifyOnce(); }
 };
 $('wipe').onclick = () => {
   const w = $('wipe');
@@ -2691,6 +2749,7 @@ applyLook();
   chats = saved; chats.forEach(c => c.blobs = c.blobs || {});
   cur = ls.get(P + 'cur', null);
   if(!chats.some(c => c.id === cur)) cur = (chats.slice().sort((a, b) => b.ts - a.ts)[0] || {}).id || null;
+  const hc = /#chat=([^&]+)/.exec(location.hash); if(hc){ const id = decodeURIComponent(hc[1]); if(chats.some(c => c.id === id)) cur = id; history.replaceState(null, '', location.pathname + location.search); }
   ready = true;
   renderAll();
   if(!ls.get('iara_seen_v3') && $('welcomeDlg')){ try{ $('welcomeDlg').showModal(); }catch(e){} }

@@ -1,13 +1,17 @@
 package com.alequinff.iara
 
 import android.app.Activity
+import android.Manifest
 import android.app.AlertDialog
+import android.app.Notification
+import android.app.NotificationManager
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -38,11 +42,16 @@ class MainActivity : Activity() {
         private const val HOME = "https://$HOST/assets/index.html"
         private const val REQ_FILE = 10
         private const val REQ_CAMERA = 11
+        private const val REQ_NOTIFY = 12
+        private const val NOTIF_DONE = 7002
     }
 
     private lateinit var web: WebView
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var cameraUri: Uri? = null
+    private var resumed = false
+    private var pageReady = false
+    private var pendingChat: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -68,9 +77,21 @@ class MainActivity : Activity() {
         }
         web.addJavascriptInterface(Bridge(), "IaraAndroid")
 
+        WorkService.channels(this)
+        WorkService.onCancel = {
+            runOnUiThread { web.evaluateJavascript("window.iaraStop && window.iaraStop()", null) }
+        }
+        pendingChat = intent?.getStringExtra("chat")
+
         web.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                 loader.shouldInterceptRequest(request.url)
+
+            override fun onPageFinished(view: WebView, url: String) {
+                pageReady = true
+                pendingChat?.let { openChat(it) }
+                pendingChat = null
+            }
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url
@@ -111,15 +132,40 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val chat = intent.getStringExtra("chat") ?: return
+        if (pageReady) openChat(chat) else pendingChat = chat
+    }
+
+    private fun openChat(chat: String) {
+        val safe = chat.replace("\\", "").replace("'", "")
+        web.evaluateJavascript("window.iaraOpenChat && window.iaraOpenChat('$safe')", null)
+    }
+
     override fun onPause() {
         super.onPause()
-        web.onPause()
+        resumed = false
+        // Se a Iara está trabalhando, não pausa: ela continua em segundo plano.
+        if (!WorkService.running) web.onPause()
     }
 
     override fun onResume() {
         super.onResume()
+        resumed = true
         web.onResume()
+        getSystemService(NotificationManager::class.java).cancel(NOTIF_DONE)
     }
+
+    override fun onDestroy() {
+        WorkService.onCancel = null
+        super.onDestroy()
+    }
+
+    private fun canNotify(): Boolean =
+        Build.VERSION.SDK_INT < 33 ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
     // ---------- Galeria / arquivos ----------
     private fun openPicker(params: WebChromeClient.FileChooserParams): Boolean {
@@ -204,6 +250,70 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun version(): String = BuildConfig.VERSION_NAME
+
+        // ----- Segundo plano + notificações -----
+        @JavascriptInterface
+        fun askNotify() {
+            if (Build.VERSION.SDK_INT >= 33 && !canNotify()) {
+                runOnUiThread { requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIFY) }
+            }
+        }
+
+        @JavascriptInterface
+        fun workStart(title: String, text: String) {
+            runOnUiThread {
+                try {
+                    val i = Intent(this@MainActivity, WorkService::class.java)
+                        .setAction(WorkService.ACTION_START)
+                        .putExtra("title", title)
+                        .putExtra("text", text)
+                    if (WorkService.running) startService(i) else startForegroundService(i)
+                } catch (_: Exception) { }
+            }
+        }
+
+        @JavascriptInterface
+        fun workProgress(text: String) {
+            if (!WorkService.running) return
+            runOnUiThread {
+                try {
+                    startService(
+                        Intent(this@MainActivity, WorkService::class.java)
+                            .setAction(WorkService.ACTION_UPDATE)
+                            .putExtra("text", text)
+                    )
+                } catch (_: Exception) { }
+            }
+        }
+
+        @JavascriptInterface
+        fun workEnd() {
+            if (!WorkService.running) return
+            runOnUiThread {
+                try {
+                    startService(Intent(this@MainActivity, WorkService::class.java).setAction(WorkService.ACTION_STOP_WORK))
+                } catch (_: Exception) { }
+            }
+        }
+
+        /** Aviso de "terminei" — só aparece se você não estiver olhando o app. */
+        @JavascriptInterface
+        fun notifyDone(title: String, body: String, chat: String) {
+            if (resumed || !canNotify()) return
+            runOnUiThread {
+                val n = Notification.Builder(this@MainActivity, WorkService.CH_DONE)
+                    .setSmallIcon(R.drawable.ic_stat_iara)
+                    .setColor(0xFFA78BFA.toInt())
+                    .setContentTitle(title)
+                    .setContentText(body)
+                    .setStyle(Notification.BigTextStyle().bigText(body))
+                    .setAutoCancel(true)
+                    .setCategory(Notification.CATEGORY_MESSAGE)
+                    .setContentIntent(WorkService.openAppIntent(this@MainActivity, chat))
+                    .build()
+                getSystemService(NotificationManager::class.java).notify(NOTIF_DONE, n)
+            }
+        }
 
         @JavascriptInterface
         fun copy(text: String) {
