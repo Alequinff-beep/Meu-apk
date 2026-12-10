@@ -85,16 +85,6 @@ class MainActivity : Activity() {
         val lastPlayed: Long
     )
 
-    private data class MediaFile(
-        val uri: Uri,
-        val name: String,
-        val size: Long,
-        val folder: String,
-        val date: Long,
-        val group: Int = -1,
-        val original: Boolean = false,
-        val note: String = ""
-    )
 
     private class Shortcut(val title: String, val subtitle: String, val action: () -> Unit)
 
@@ -122,6 +112,7 @@ class MainActivity : Activity() {
     private val reqDelete = 11
 
     private val ctx: Context get() = this@MainActivity
+    private val media by lazy { Media(applicationContext) }
     private val prefs by lazy { getSharedPreferences("turbo", MODE_PRIVATE) }
     private val handler = Handler(Looper.getMainLooper())
 
@@ -155,6 +146,14 @@ class MainActivity : Activity() {
     private lateinit var photoBox: LinearLayout
     @Volatile private var photoCancel = false
     private var mediaCallback: (() -> Unit)? = null
+
+    // Tarefas em segundo plano
+    private val taskListener: () -> Unit = { onTasksChanged() }
+    private var lastTask: String? = null
+    private lateinit var taskBanner: LinearLayout
+    private lateinit var bannerTitle: TextView
+    private lateinit var bannerStatus: TextView
+    private lateinit var bannerBar: ProgressBar
     private var currentTab = 0
 
     // ---------------- Painel ----------------
@@ -247,6 +246,7 @@ class MainActivity : Activity() {
         }
         content = FrameLayout(ctx)
         root.addView(content, lp(match, 0, 1f))
+        root.addView(buildTaskBanner(), lp(match, wrap))
         bottomBar = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         bottomBar.addView(View(ctx).apply { setBackgroundColor(cBorder) }, lp(match, 1))
 
@@ -293,7 +293,8 @@ class MainActivity : Activity() {
         }
         if (prefs.getBoolean("onboarded", false)) checkUpdates(false)
         if (prefs.getBoolean("onboarded", false)) {
-            showTab(if (intent?.getBooleanExtra("openClean", false) == true) 2 else 0)
+            val tab = intent?.getIntExtra("openTab", -1) ?: -1
+            showTab(if (intent?.getBooleanExtra("openClean", false) == true) 2 else if (tab >= 0) tab else 0)
             if (intent?.getBooleanExtra("quickOptimize", false) == true) {
                 intent?.removeExtra("quickOptimize")
                 quickOptimize()
@@ -307,6 +308,8 @@ class MainActivity : Activity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (onboardingStep < 0 && intent.getBooleanExtra("openClean", false)) showTab(2)
+        val tab = intent.getIntExtra("openTab", -1)
+        if (onboardingStep < 0 && tab >= 0) showTab(tab)
         if (onboardingStep < 0 && intent.getBooleanExtra("quickOptimize", false)) {
             intent.removeExtra("quickOptimize")
             showTab(0)
@@ -322,6 +325,9 @@ class MainActivity : Activity() {
         }
         syncGameModeState()
         if (currentTab == 0) startRefresh()
+        Tasks.appVisible = true
+        Tasks.addListener(taskListener)
+        onTasksChanged()
         forgotten = forgotten?.filter { isInstalled(it.pkg) }
         if (currentTab == 2 && !analyzing) showTab(2)
         CleanerService.takeResult()?.let { showRunSummary(it) }
@@ -340,6 +346,8 @@ class MainActivity : Activity() {
     override fun onPause() {
         super.onPause()
         handler.removeCallbacks(refresher)
+        Tasks.appVisible = false
+        Tasks.removeListener(taskListener)
     }
 
     private fun showTab(i: Int) {
@@ -973,6 +981,7 @@ class MainActivity : Activity() {
                 isIndeterminate = true
                 indeterminateTintList = ColorStateList.valueOf(cAccent)
             }, lp(match, wrap).apply { topMargin = dp(14) })
+            box.addView(backgroundHint())
             return
         }
 
@@ -1078,38 +1087,18 @@ class MainActivity : Activity() {
     }
 
     private fun startAnalysis() {
-        if (analyzing) return
-        analyzing = true
-        analysisTitle = "Analisando…"
-        analysisStatus = "Medindo o cache dos apps"
-        renderAnalysis()
-        Thread {
-            val caches = try {
-                Junk.appCaches(ctx)
-            } catch (e: Exception) {
-                emptyList()
-            }
-            val cats = try {
-                Junk.scan(ctx) { s ->
-                    runOnUiThread {
-                        analysisStatus = s
-                        if (analyzing) renderAnalysis()
-                    }
-                }
-            } catch (e: Exception) {
-                emptyList()
-            }
-            runOnUiThread {
-                cacheApps = caches
-                junkCats = cats
-                analyzing = false
-                analyzed = true
-                junkSelected.clear()
-                cats.filter { it.safe && it.count > 0 }.forEach { junkSelected.add(it.id) }
-                if (CleanerService.isEnabled(ctx) && caches.isNotEmpty()) junkSelected.add("cache")
-                renderAnalysis()
-            }
-        }.start()
+        if (Tasks.running != null) {
+            toast("Espere a tarefa atual terminar.")
+            return
+        }
+        ensureNotifPermission()
+        if (TaskService.start(ctx, TaskService.ANALYZE)) {
+            analyzed = false
+            analyzing = true
+            analysisTitle = "Analisando…"
+            analysisStatus = "Preparando…"
+            renderAnalysis()
+        }
     }
 
     private fun cleanSelectedJunk() {
@@ -1119,30 +1108,23 @@ class MainActivity : Activity() {
             toast("Selecione algo para limpar.")
             return
         }
-        val apps = cacheApps.take(40)
-        analyzing = true
-        analysisTitle = "Limpando…"
-        analysisStatus = "Apagando arquivos"
-        renderAnalysis()
-        Thread {
-            val freed = Junk.clean(ctx, cats) + Junk.cleanOwnCache(ctx)
-            AutoClean.addFreed(ctx, freed, "Limpeza completa")
-            runOnUiThread {
-                analyzing = false
-                analyzed = false
-                junkCats = emptyList()
-                cacheApps = emptyList()
-                junkSelected.clear()
-                renderAnalysis()
-                val started = doCache && CleanerService.start(
-                    apps.map { CleanerService.Step(CleanerService.MODE_CACHE, it.pkg, it.label) },
-                    apps.associate { it.pkg to it.cache },
-                    freed,
-                    null
-                )
-                if (!started) showRunSummary(CleanerService.RunResult(0, 0, freed, false))
-            }
-        }.start()
+        if (Tasks.running != null) {
+            toast("Espere a tarefa atual terminar.")
+            return
+        }
+        Tasks.cleanCats = cats
+        Tasks.cleanCacheApps = if (doCache) cacheApps.take(40) else emptyList()
+        ensureNotifPermission()
+        if (TaskService.start(ctx, TaskService.CLEAN)) {
+            analyzing = true
+            analyzed = false
+            analysisTitle = "Limpando…"
+            analysisStatus = "Apagando arquivos"
+            junkCats = emptyList()
+            cacheApps = emptyList()
+            junkSelected.clear()
+            renderAnalysis()
+        }
     }
 
     private fun showRunSummary(r: CleanerService.RunResult) {
@@ -1342,35 +1324,15 @@ class MainActivity : Activity() {
     // ---------------- Otimização rápida ----------------
 
     private fun quickOptimize() {
-        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Otimizando")
-            .setMessage("Apagando arquivos temporários…")
-            .setCancelable(false)
-            .show()
-        Thread {
-            var freed = Junk.cleanOwnCache(ctx)
-            if (Junk.hasFilesAccess()) {
-                val includeApks = prefs.getBoolean("autoApks", true)
-                freed += Junk.clean(ctx, Junk.scan(ctx).filter { it.autoSafe || (includeApks && it.id == "apks") })
-            }
-            AutoClean.addFreed(ctx, freed, "Otimização rápida")
-            runOnUiThread { dialog.setMessage("Medindo o cache dos apps…") }
-            val caches = if (CleanerService.isEnabled(ctx)) Junk.appCaches(ctx).take(30) else emptyList()
-            runOnUiThread {
-                dialog.dismiss()
-                clearClipboard()
-                val steps = caches.map { CleanerService.Step(CleanerService.MODE_CACHE, it.pkg, it.label) } +
-                    CleanerService.hibernateSteps(ctx, null)
-                val started = steps.isNotEmpty() &&
-                    CleanerService.start(steps, caches.associate { it.pkg to it.cache }, freed, null)
-                if (!started) {
-                    showRunSummary(CleanerService.RunResult(0, 0, freed, false))
-                    if (!CleanerService.isEnabled(ctx) || !Junk.hasFilesAccess()) {
-                        toast("Libere as permissões na aba Limpeza para otimizar ainda mais.")
-                    }
-                }
-            }
-        }.start()
+        if (Tasks.running != null) {
+            toast("Espere a tarefa atual terminar.")
+            return
+        }
+        clearClipboard()
+        ensureNotifPermission()
+        if (TaskService.start(ctx, TaskService.QUICK)) {
+            toast("Otimizando em segundo plano. Pode sair do app: eu aviso quando terminar.")
+        }
     }
 
     // ---------------- Encontrar arquivos ----------------
@@ -1453,6 +1415,10 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == reqNotif) {
+            if (onboardingStep >= 0) showOnboarding(onboardingStep) else if (currentTab == 3) showTab(3)
+            return
+        }
         if (requestCode == reqMedia && onboardingStep >= 0) {
             showOnboarding(onboardingStep)
             return
@@ -1471,100 +1437,18 @@ class MainActivity : Activity() {
     }
 
     private fun scan() {
-        scanning = true
-        selected.clear()
-        renderResults()
-        val mode = cleanMode
-        val minBytes = thresholds[thresholdIdx] * 1024 * 1024
-
-        Thread {
-            val img = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-            val vid = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-            val aud = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-            val all = listOf(img, vid, aud)
-            val size = MediaStore.MediaColumns.SIZE
-            val path = MediaStore.MediaColumns.RELATIVE_PATH
-
-            val result: List<MediaFile> = when (mode) {
-                0 -> queryMedia(all, "$size > ?", arrayOf(minBytes.toString()))
-                    .sortedByDescending { it.size }
-                1 -> queryMedia(
-                    listOf(img, vid),
-                    "$path LIKE ? OR $path LIKE ? OR $path LIKE ?",
-                    arrayOf("%Screenshot%", "%Screenrecord%", "%Screen record%")
-                ).sortedByDescending { it.size }
-                2 -> queryMedia(all, "$path LIKE ?", arrayOf("%WhatsApp%"))
-                    .sortedByDescending { it.size }
-                3 -> findDuplicates(queryMedia(all, "$size > ?", arrayOf((100 * 1024).toString())))
-                4 -> findSimilar()
-                else -> findBad()
-            }
-
-            runOnUiThread {
-                scanning = false
-                if (mode != cleanMode) return@runOnUiThread
-                files.clear()
-                files.addAll(result.take(400))
-                scanned = true
-                if (currentTab == 2) renderFinder()
-            }
-        }.start()
-    }
-
-    private fun queryMedia(collections: List<Uri>, selection: String, args: Array<String>): List<MediaFile> {
-        val out = mutableListOf<MediaFile>()
-        val projection = arrayOf(
-            BaseColumns._ID,
-            MediaStore.MediaColumns.DISPLAY_NAME,
-            MediaStore.MediaColumns.SIZE,
-            MediaStore.MediaColumns.RELATIVE_PATH,
-            MediaStore.MediaColumns.DATE_ADDED
-        )
-        for (base in collections) {
-            try {
-                contentResolver.query(base, projection, selection, args, null)?.use { c ->
-                    val iId = c.getColumnIndexOrThrow(BaseColumns._ID)
-                    val iName = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
-                    val iSize = c.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
-                    val iPath = c.getColumnIndexOrThrow(MediaStore.MediaColumns.RELATIVE_PATH)
-                    val iDate = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_ADDED)
-                    while (c.moveToNext()) {
-                        out.add(
-                            MediaFile(
-                                ContentUris.withAppendedId(base, c.getLong(iId)),
-                                c.getString(iName) ?: "sem nome",
-                                c.getLong(iSize),
-                                c.getString(iPath) ?: "",
-                                c.getLong(iDate)
-                            )
-                        )
-                    }
-                }
-            } catch (e: Exception) {
-                // sem permissão para esse tipo: segue para o próximo
-            }
+        if (Tasks.running != null) {
+            toast("Espere a tarefa atual terminar.")
+            return
         }
-        return out
-    }
-
-    private fun findDuplicates(all: List<MediaFile>): List<MediaFile> {
-        val out = mutableListOf<MediaFile>()
-        var g = 0
-        all.groupBy { it.size }
-            .values
-            .filter { it.size > 1 }
-            .flatMap { sameSize ->
-                // Confere o conteúdo: só junta arquivos com a mesma impressão digital
-                sameSize.groupBy { quickHash(it.uri, it.size) ?: it.uri.toString() }.values.filter { it.size > 1 }
-            }
-            .sortedByDescending { it.first().size * (it.size - 1) }
-            .forEach { grp ->
-                grp.sortedBy { it.date }.forEachIndexed { i, f ->
-                    out.add(f.copy(group = g, original = i == 0, note = if (i == 0) "Original" else ""))
-                }
-                g++
-            }
-        return out
+        Tasks.findMode = cleanMode
+        Tasks.findMinBytes = thresholds[thresholdIdx] * 1024 * 1024
+        ensureNotifPermission()
+        if (TaskService.start(ctx, TaskService.FIND)) {
+            scanning = true
+            selected.clear()
+            renderResults()
+        }
     }
 
     private fun renderResults() {
@@ -1573,7 +1457,10 @@ class MainActivity : Activity() {
         resultBox.removeAllViews()
 
         if (scanning) {
-            resultBox.addView(tv("Analisando…", 14f, cMuted).apply { gravity = Gravity.CENTER }, lp(match, wrap))
+            resultBox.addView(tv(if (Tasks.running == TaskService.FIND) Tasks.status else "Procurando…", 14f, cMuted).apply {
+                gravity = Gravity.CENTER
+            }, lp(match, wrap))
+            resultBox.addView(backgroundHint())
             return
         }
         if (!scanned) return
@@ -1825,6 +1712,42 @@ class MainActivity : Activity() {
             addView(settingRow("Relatório do Assistente", "Veja e copie onde ele falhou no seu celular") { showAssistantReport() })
         })
 
+        col.addView(section("Notificações"))
+        col.addView(card().apply {
+            if (!Notifs.canPost(ctx)) {
+                addView(permissionRow("Permitir notificações", "Para mostrar o progresso e avisar quando as tarefas terminarem", false) {
+                    requestNotifications()
+                })
+                addView(divider())
+            }
+            addView(
+                switchRow(
+                    "Avisar quando terminar",
+                    "Análises, limpezas e otimizações continuam com o app fechado e avisam no fim",
+                    prefs.getBoolean("notifyDone", true)
+                ) { v -> prefs.edit().putBoolean("notifyDone", v).apply() }
+            )
+            addView(divider())
+            addView(
+                switchRow(
+                    "Alerta de temperatura no jogo",
+                    "Avisa se o celular passar de 43 °C durante a partida (usa o Assistente)",
+                    prefs.getBoolean("tempAlert", true)
+                ) { v ->
+                    prefs.edit().putBoolean("tempAlert", v).apply()
+                    if (v && !CleanerService.isEnabled(ctx)) showAssistantSetup()
+                }
+            )
+            addView(divider(4))
+            addView(settingRow("Testar notificação", "Envia um aviso de exemplo agora") { testNotification() })
+            addView(divider(4))
+            addView(settingRow("Som e estilo dos avisos", "Abre as configurações de notificação do Game Turbo") {
+                openIntents(
+                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                )
+            })
+        })
+
         col.addView(section("Aparência"))
         col.addView(card().apply {
             addView(tv("Cor de destaque", 15f, cText))
@@ -2022,6 +1945,14 @@ class MainActivity : Activity() {
                             requestPermissions(mediaPermissions(), reqMedia)
                         }
                     )
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        addView(divider())
+                        addView(
+                            permissionRow("Notificações", "Para avisar quando análises e limpezas terminarem", Notifs.canPost(ctx)) {
+                                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), reqNotif)
+                            }
+                        )
+                    }
                 })
             }
             else -> {
@@ -2547,41 +2478,6 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun readFully(ins: InputStream, buf: ByteArray, max: Int): Int {
-        var off = 0
-        while (off < max) {
-            val n = ins.read(buf, off, max - off)
-            if (n < 0) break
-            off += n
-        }
-        return off
-    }
-
-    /** Impressão digital rápida: início e fim do arquivo. */
-    private fun quickHash(uri: Uri, size: Long): String? = try {
-        contentResolver.openInputStream(uri)?.use { ins ->
-            val md = MessageDigest.getInstance("MD5")
-            val chunk = 65536
-            val buf = ByteArray(chunk)
-            val head = readFully(ins, buf, chunk)
-            md.update(buf, 0, head)
-            val tailStart = size - chunk
-            if (tailStart > head) {
-                var toSkip = tailStart - head
-                while (toSkip > 0) {
-                    val sk = ins.skip(toSkip)
-                    if (sk <= 0) break
-                    toSkip -= sk
-                }
-                val tail = readFully(ins, buf, chunk)
-                md.update(buf, 0, tail)
-            }
-            md.digest().joinToString("") { "%02x".format(it) }
-        }
-    } catch (e: Exception) {
-        null
-    }
-
     // =====================================================================
     // Gerenciador de apps
     // =====================================================================
@@ -2922,6 +2818,16 @@ class MainActivity : Activity() {
         )
         val list = photoCandidates
         when {
+            Tasks.running == TaskService.PHOTOS -> {
+                box.addView(tv(Tasks.status, 15f, cText, fontMedium).apply { setPadding(0, dp(14), 0, 0) })
+                box.addView(ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).apply {
+                    progressTintList = ColorStateList.valueOf(cAccent)
+                    progressBackgroundTintList = ColorStateList.valueOf(cTrack)
+                    max = maxOf(1, Tasks.max)
+                    progress = Tasks.value
+                }, lp(match, dp(6)).apply { topMargin = dp(12) })
+                box.addView(backgroundHint())
+            }
             photoScanning -> box.addView(tv("Procurando fotos…", 14f, cMuted).apply { setPadding(0, dp(14), 0, 0) })
             list == null -> box.addView(primaryButton("Procurar fotos grandes") { scanPhotos() })
             list.isEmpty() -> box.addView(tv("Nenhuma foto grande para otimizar.", 14f, cGood).apply { setPadding(0, dp(14), 0, 0) })
@@ -2951,7 +2857,7 @@ class MainActivity : Activity() {
             photoScanning = true
             renderPhotoOptimizer()
             Thread {
-                val list = queryMedia(
+                val list = media.queryMedia(
                     listOf(MediaStore.Images.Media.EXTERNAL_CONTENT_URI),
                     "${MediaStore.MediaColumns.MIME_TYPE} = ? AND ${MediaStore.MediaColumns.SIZE} > ?",
                     arrayOf("image/jpeg", (1536L * 1024).toString())
@@ -2976,202 +2882,19 @@ class MainActivity : Activity() {
     }
 
     private fun runPhotoOptimize(list: List<MediaFile>) {
-        photoCancel = false
+        if (Tasks.running != null) {
+            toast("Espere a tarefa atual terminar.")
+            return
+        }
         val (maxDim, quality) = if (photoLevel == 0) 4000 to 85 else 2560 to 75
-        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Otimizando fotos")
-            .setMessage("Preparando…")
-            .setCancelable(false)
-            .setNegativeButton("Parar") { _, _ -> photoCancel = true }
-            .show()
-        Thread {
-            var saved = 0L
-            var done = 0
-            for (f in list) {
-                if (photoCancel) break
-                saved += try {
-                    compressPhoto(f.uri, f.size, maxDim, quality)
-                } catch (e: Throwable) {
-                    0L
-                }
-                done++
-                val msg = "Foto $done de ${list.size}\n${fmt(saved)} economizados"
-                runOnUiThread { dialog.setMessage(msg) }
-            }
-            runOnUiThread {
-                try {
-                    dialog.dismiss()
-                } catch (e: Exception) {
-                    // já fechado
-                }
-                AutoClean.addFreed(ctx, saved, "Fotos otimizadas")
-                photoCandidates = null
-                renderPhotoOptimizer()
-                showRunSummary(CleanerService.RunResult(0, 0, saved, photoCancel))
-            }
-        }.start()
-    }
-
-    private val exifTags = listOf(
-        ExifInterface.TAG_ORIENTATION, ExifInterface.TAG_DATETIME, ExifInterface.TAG_DATETIME_ORIGINAL,
-        ExifInterface.TAG_DATETIME_DIGITIZED, ExifInterface.TAG_MAKE, ExifInterface.TAG_MODEL,
-        ExifInterface.TAG_GPS_LATITUDE, ExifInterface.TAG_GPS_LATITUDE_REF, ExifInterface.TAG_GPS_LONGITUDE,
-        ExifInterface.TAG_GPS_LONGITUDE_REF, ExifInterface.TAG_GPS_ALTITUDE, ExifInterface.TAG_GPS_ALTITUDE_REF,
-        ExifInterface.TAG_GPS_TIMESTAMP, ExifInterface.TAG_GPS_DATESTAMP
-    )
-
-    /** Recomprime uma foto JPEG. Retorna quantos bytes economizou (0 se não valeu a pena). */
-    private fun compressPhoto(uri: Uri, oldSize: Long, maxDim: Int, quality: Int): Long {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-        val w = bounds.outWidth
-        val h = bounds.outHeight
-        if (w <= 0 || h <= 0) return 0L
-        var sample = 1
-        while (max(w, h) / (sample * 2) >= maxDim) sample *= 2
-        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-        val decoded = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) } ?: return 0L
-        val longSide = max(decoded.width, decoded.height)
-        val bmp = if (longSide > maxDim) {
-            val s = maxDim.toFloat() / longSide
-            val scaled = Bitmap.createScaledBitmap(decoded, (decoded.width * s).toInt(), (decoded.height * s).toInt(), true)
-            if (scaled != decoded) decoded.recycle()
-            scaled
-        } else {
-            decoded
+        Tasks.photoList = list
+        Tasks.photoMaxDim = maxDim
+        Tasks.photoQuality = quality
+        ensureNotifPermission()
+        if (TaskService.start(ctx, TaskService.PHOTOS)) {
+            photoCandidates = null
+            renderPhotoOptimizer()
         }
-        val out = ByteArrayOutputStream()
-        bmp.compress(Bitmap.CompressFormat.JPEG, quality, out)
-        bmp.recycle()
-        val bytes = out.toByteArray()
-        if (bytes.size >= oldSize * 0.85) return 0L
-
-        val attrs = HashMap<String, String>()
-        try {
-            contentResolver.openInputStream(uri)?.use { ins ->
-                val ex = ExifInterface(ins)
-                for (tag in exifTags) ex.getAttribute(tag)?.let { attrs[tag] = it }
-            }
-        } catch (e: Exception) {
-            // sem metadados
-        }
-        val written = contentResolver.openOutputStream(uri, "wt")?.use {
-            it.write(bytes)
-            true
-        } ?: false
-        if (!written) return 0L
-        if (attrs.isNotEmpty()) {
-            try {
-                contentResolver.openFileDescriptor(uri, "rw")?.use { pfd ->
-                    val ex = ExifInterface(pfd.fileDescriptor)
-                    attrs.forEach { (k, v) -> ex.setAttribute(k, v) }
-                    ex.saveAttributes()
-                }
-            } catch (e: Exception) {
-                // foto otimizada, metadados não copiados
-            }
-        }
-        return oldSize - bytes.size
-    }
-
-    private class PhotoStats(val hash: Long, val lum: Double, val sharp: Double)
-
-    private fun lumOf(c: Int): Double =
-        0.299 * ((c shr 16) and 0xff) + 0.587 * ((c shr 8) and 0xff) + 0.114 * (c and 0xff)
-
-    /** Brilho, nitidez e impressão visual (dHash) a partir da miniatura. */
-    private fun photoStats(uri: Uri): PhotoStats? = try {
-        val thumb = contentResolver.loadThumbnail(uri, Size(256, 256), null)
-        val n = 128
-        val small = Bitmap.createScaledBitmap(thumb, n, n, true)
-        val px = IntArray(n * n)
-        small.getPixels(px, 0, n, 0, 0, n, n)
-        val g = DoubleArray(px.size) { lumOf(px[it]) }
-        val mean = g.average()
-        var sum = 0.0
-        var sumSq = 0.0
-        var count = 0
-        for (y in 1 until n - 1) {
-            for (x in 1 until n - 1) {
-                val i = y * n + x
-                val l = g[i - 1] + g[i + 1] + g[i - n] + g[i + n] - 4 * g[i]
-                sum += l
-                sumSq += l * l
-                count++
-            }
-        }
-        val variance = sumSq / count - (sum / count) * (sum / count)
-        val tiny = Bitmap.createScaledBitmap(thumb, 9, 8, true)
-        var hash = 0L
-        var bit = 0
-        for (y in 0 until 8) {
-            for (x in 0 until 8) {
-                if (lumOf(tiny.getPixel(x, y)) > lumOf(tiny.getPixel(x + 1, y))) hash = hash or (1L shl bit)
-                bit++
-            }
-        }
-        if (small != thumb) small.recycle()
-        if (tiny != thumb) tiny.recycle()
-        thumb.recycle()
-        PhotoStats(hash, mean, variance)
-    } catch (e: Throwable) {
-        null
-    }
-
-    private fun recentPhotos(): List<MediaFile> =
-        queryMedia(
-            listOf(MediaStore.Images.Media.EXTERNAL_CONTENT_URI),
-            "${MediaStore.MediaColumns.SIZE} > ?",
-            arrayOf("0")
-        ).filterNot { it.folder.contains("Screenshot", ignoreCase = true) }
-            .sortedByDescending { it.date }
-            .take(1500)
-
-    /** Fotos tiradas em sequência e quase iguais. A mais nítida de cada série fica marcada como a melhor. */
-    private fun findSimilar(): List<MediaFile> {
-        val photos = recentPhotos().sortedBy { it.date }
-        val stats = photos.map { photoStats(it.uri) }
-        val groups = mutableListOf<List<Int>>()
-        var current = mutableListOf<Int>()
-        for (i in photos.indices) {
-            val s = stats[i] ?: continue
-            val last = current.lastOrNull()
-            val ls = if (last != null) stats[last] else null
-            val similar = last != null && ls != null &&
-                abs(photos[i].date - photos[last].date) <= 600 &&
-                java.lang.Long.bitCount(s.hash xor ls.hash) <= 10
-            if (similar) {
-                current.add(i)
-            } else {
-                if (current.size > 1) groups.add(current)
-                current = mutableListOf(i)
-            }
-        }
-        if (current.size > 1) groups.add(current)
-
-        val out = mutableListOf<MediaFile>()
-        groups.sortedByDescending { g -> g.sumOf { photos[it].size } }.forEachIndexed { gi, g ->
-            val best = g.maxByOrNull { stats[it]?.sharp ?: 0.0 } ?: g.first()
-            val ordered = listOf(best) + g.filter { it != best }
-            for (i in ordered) {
-                val f = photos[i]
-                out.add(f.copy(group = gi, original = i == best, note = if (i == best) "Melhor da série" else ""))
-            }
-        }
-        return out
-    }
-
-    /** Fotos muito escuras ou desfocadas (sugestões, nada vem marcado). */
-    private fun findBad(): List<MediaFile> {
-        val out = mutableListOf<MediaFile>()
-        for (f in recentPhotos()) {
-            val s = photoStats(f.uri) ?: continue
-            when {
-                s.lum < 22.0 -> out.add(f.copy(note = "Muito escura"))
-                s.sharp < 25.0 && s.lum > 35.0 -> out.add(f.copy(note = "Desfocada"))
-            }
-        }
-        return out.sortedByDescending { it.size }
     }
 
     // =====================================================================
@@ -3199,6 +2922,172 @@ class MainActivity : Activity() {
             .setMessage(msg)
             .setPositiveButton("OK", null)
             .show()
+    }
+
+    // =====================================================================
+    // Tarefas em segundo plano e notificações
+    // =====================================================================
+
+    private fun buildTaskBanner(): View {
+        taskBanner = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(cSurface)
+            setPadding(dp(16), dp(10), dp(12), dp(8))
+            visibility = View.GONE
+            setOnClickListener { Tasks.running?.let { showTab(TaskService.tabOf(it)) } }
+        }
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val texts = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        bannerTitle = tv("", 13f, cText, fontMedium)
+        bannerStatus = tv("", 12f, cMuted).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        texts.addView(bannerTitle)
+        texts.addView(bannerStatus)
+        row.addView(texts, lp(0, wrap, 1f))
+        row.addView(tv("Parar", 13f, cAccent, fontMedium).apply {
+            setPadding(dp(12), dp(6), dp(4), dp(6))
+            setOnClickListener {
+                Tasks.cancel = true
+                Tasks.status = "Parando…"
+                onTasksChanged()
+            }
+        })
+        taskBanner.addView(row)
+        bannerBar = ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = true
+            indeterminateTintList = ColorStateList.valueOf(cAccent)
+            progressTintList = ColorStateList.valueOf(cAccent)
+            progressBackgroundTintList = ColorStateList.valueOf(cTrack)
+        }
+        taskBanner.addView(bannerBar, lp(match, dp(4)).apply { topMargin = dp(8) })
+        return taskBanner
+    }
+
+    private fun updateTaskBanner() {
+        if (!::taskBanner.isInitialized) return
+        val r = Tasks.running
+        if (r == null || onboardingStep >= 0) {
+            taskBanner.visibility = View.GONE
+            return
+        }
+        taskBanner.visibility = View.VISIBLE
+        bannerTitle.text = "${Tasks.title} em segundo plano"
+        bannerStatus.text = Tasks.status
+        if (Tasks.max > 0) {
+            bannerBar.isIndeterminate = false
+            bannerBar.max = Tasks.max
+            bannerBar.progress = Tasks.value
+        } else {
+            bannerBar.isIndeterminate = true
+        }
+    }
+
+    private fun backgroundHint(): View =
+        tv("Pode sair do app ou usar o celular normalmente: eu aviso quando terminar.", 12f, cFaint).apply {
+            setPadding(0, dp(10), 0, 0)
+        }
+
+    private fun onTasksChanged() {
+        updateTaskBanner()
+        val running = Tasks.running
+        if (running != null) {
+            lastTask = running
+            if (currentTab == 2) {
+                when (running) {
+                    TaskService.ANALYZE, TaskService.CLEAN -> {
+                        if (!analyzing) {
+                            analyzing = true
+                            analysisTitle = if (running == TaskService.CLEAN) "Limpando…" else "Analisando…"
+                        }
+                        analysisStatus = Tasks.status
+                        renderAnalysis()
+                    }
+                    TaskService.PHOTOS -> renderPhotoOptimizer()
+                    TaskService.FIND -> {
+                        scanning = true
+                        renderResults()
+                    }
+                }
+            }
+            return
+        }
+        consumeResults()
+    }
+
+    private fun consumeResults() {
+        val finished = lastTask
+        lastTask = null
+        Tasks.analysis?.let { (cats, caches) ->
+            Tasks.analysis = null
+            junkCats = cats
+            cacheApps = caches
+            analyzed = true
+            junkSelected.clear()
+            cats.filter { it.safe && it.count > 0 }.forEach { junkSelected.add(it.id) }
+            if (CleanerService.isEnabled(ctx) && caches.isNotEmpty()) junkSelected.add("cache")
+        }
+        Tasks.found?.let { (mode, list) ->
+            Tasks.found = null
+            if (mode == cleanMode) {
+                files.clear()
+                files.addAll(list)
+                selected.clear()
+                scanned = true
+            }
+        }
+        analyzing = false
+        scanning = false
+        if (finished == TaskService.PHOTOS) photoCandidates = null
+        if (currentTab == 2) {
+            renderAnalysis()
+            renderPhotoOptimizer()
+            renderFinder()
+        }
+        if (currentTab == 0 && finished == TaskService.QUICK) showTab(0)
+        Tasks.summary?.let {
+            Tasks.summary = null
+            showRunSummary(it)
+        }
+    }
+
+    private fun ensureNotifPermission() {
+        if (Build.VERSION.SDK_INT >= 33 && !Notifs.canPost(ctx) && !prefs.getBoolean("askedNotif", false)) {
+            prefs.edit().putBoolean("askedNotif", true).apply()
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), reqNotif)
+        }
+    }
+
+    private fun requestNotifications() {
+        if (Build.VERSION.SDK_INT < 33) {
+            openIntents(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+            return
+        }
+        val firstTime = !prefs.getBoolean("askedNotif", false)
+        if (firstTime || shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
+            prefs.edit().putBoolean("askedNotif", true).apply()
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), reqNotif)
+        } else {
+            toast("Ative as notificações do Game Turbo nesta tela.")
+            openIntents(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+        }
+    }
+
+    private fun testNotification() {
+        if (!Notifs.canPost(ctx)) {
+            requestNotifications()
+            return
+        }
+        Notifs.done(
+            ctx, "Tudo certo!",
+            "É assim que o Game Turbo avisa quando termina uma tarefa em segundo plano.",
+            3, force = true
+        )
+        toast("Notificação enviada. Puxe a barra de notificações para ver.")
     }
 
     // =====================================================================

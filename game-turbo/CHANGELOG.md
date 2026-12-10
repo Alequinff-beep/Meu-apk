@@ -1,5 +1,12 @@
 # Histórico de versões
 
+## v1.5.0: trabalha em segundo plano e avisa quando termina
+- Tarefas em segundo plano (análise, limpeza, fotos, busca, otimização rápida)
+- Progresso na notificação com botão Parar e aviso ao terminar
+- Faixa de progresso dentro do app
+- Alerta de temperatura durante o jogo
+- Seção Notificações em Ajustes
+
 ## v1.4.0: recursos de nível CCleaner Pro
 - Gerenciador de apps com ordenação por tamanho, cache, sem uso, tempo de tela e internet
 - Ações em lote: desinstalar, hibernar e limpar cache

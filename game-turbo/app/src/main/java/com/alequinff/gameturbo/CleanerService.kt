@@ -138,6 +138,46 @@ class CleanerService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        handler.post(tempWatch)
+    }
+
+    // ------------------------------------------------------------------
+    // Alerta de temperatura durante o jogo
+    // ------------------------------------------------------------------
+
+    private val tempWatch = object : Runnable {
+        override fun run() {
+            handler.removeCallbacks(this)
+            try {
+                checkTemp()
+            } catch (e: Exception) {
+                // tenta de novo no próximo ciclo
+            }
+            handler.postDelayed(this, 30_000)
+        }
+    }
+
+    private fun checkTemp() {
+        val p = GameMode.prefs(this)
+        if (!p.getBoolean("tempAlert", true)) return
+        if (p.getString("sessionPkg", null) == null) return
+        val start = p.getLong("sessionStart", 0L)
+        if (p.getLong("tempAlertedFor", -1L) == start) return
+        val b = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return
+        val temp = b.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10f
+        val thermal = try {
+            getSystemService(android.os.PowerManager::class.java).currentThermalStatus
+        } catch (e: Exception) {
+            0
+        }
+        if (temp >= 43f || thermal >= android.os.PowerManager.THERMAL_STATUS_SEVERE) {
+            p.edit().putLong("tempAlertedFor", start).apply()
+            Notifs.alert(
+                this,
+                "Celular quente: ${String.format("%.0f", temp)} °C",
+                "O sistema pode reduzir o desempenho do jogo. Se der, faça uma pausa, tire a capinha ou pare de carregar."
+            )
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -210,6 +250,7 @@ class CleanerService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(tempWatch)
         hideHud()
         if (running) finishRun(true)
         instance = null
