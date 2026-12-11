@@ -1,4 +1,4 @@
-# Game Turbo v1.0.0
+# Overdrive (antigo Game Turbo)
 
 App Android (Kotlin, sem bibliotecas externas) para deixar o celular pronto pra jogar. Visual escuro e minimalista.
 

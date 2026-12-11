@@ -28,6 +28,11 @@
 
     <!-- Tarefas em segundo plano com notificação -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+
+    <!-- Brilho e ping das duas redes no Painel -->
+    <uses-permission android:name="android.permission.WRITE_SETTINGS" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
     <!-- Listar os jogos instalados -->
@@ -43,7 +48,7 @@
         android:largeHeap="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
-        android:label="Game Turbo"
+        android:label="Overdrive"
         android:theme="@style/AppTheme">
 
         <activity
@@ -83,7 +88,7 @@
         <service
             android:name=".CleanerService"
             android:exported="true"
-            android:label="Game Turbo: Assistente de limpeza"
+            android:label="Overdrive: Assistente de limpeza"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
@@ -97,7 +102,7 @@
         <receiver
             android:name=".TurboWidget"
             android:exported="true"
-            android:label="Game Turbo">
+            android:label="Overdrive">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>

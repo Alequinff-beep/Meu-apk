@@ -93,7 +93,7 @@ jobs:
         with:
           tag_name: v${{ env.APP_VERSION }}
           target_commitish: ${{ github.sha }}
-          name: Game Turbo v${{ env.APP_VERSION }}
+          name: Overdrive v${{ env.APP_VERSION }}
           body_path: game-turbo/RELEASE_NOTES.md
           make_latest: true
           overwrite_files: true

@@ -97,8 +97,8 @@ object GameMode {
     // Cor de destaque
     // ------------------------------------------------------------------
 
-    val ACCENTS = listOf("#9B87F5", "#60A5FA", "#4ADE80", "#FB923C", "#F472B6", "#22D3EE")
-    val ACCENT_NAMES = listOf("Lilás", "Azul", "Verde", "Laranja", "Rosa", "Ciano")
+    val ACCENTS = listOf("#F28C28", "#9B87F5", "#60A5FA", "#4ADE80", "#F472B6", "#22D3EE")
+    val ACCENT_NAMES = listOf("Laranja", "Lilás", "Azul", "Verde", "Rosa", "Ciano")
 
     fun accent(c: Context): Int =
         Color.parseColor(ACCENTS.getOrElse(prefs(c).getInt("accent", 0)) { ACCENTS[0] })

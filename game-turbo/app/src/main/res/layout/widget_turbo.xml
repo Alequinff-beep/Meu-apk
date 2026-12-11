@@ -18,7 +18,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:fontFamily="sans-serif-medium"
-            android:text="Game Turbo"
+            android:text="Overdrive"
             android:textColor="#F4F4F5"
             android:textSize="14sp" />
 

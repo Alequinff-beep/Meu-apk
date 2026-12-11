@@ -10,7 +10,7 @@ import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
 import android.os.Build
 
-/** Canais e notificações do Game Turbo: progresso, tarefa concluída e alertas. */
+/** Canais e notificações do Overdrive: progresso, tarefa concluída e alertas. */
 object Notifs {
 
     const val CH_PROGRESS = "tasks_progress"

@@ -1,5 +1,14 @@
 # Histórico de versões
 
+## v1.6.0: Overdrive (novo nome e novo visual)
+- Novo nome: Overdrive
+- Painel de controle com medidor de memória, ping e temperatura
+- Atalhos (Auto, Hibernar, HUD, GFX, Análise) e controles rápidos (Não Perturbe, Brilho, Wi-Fi, Bateria)
+- Ping do Wi-Fi e dos dados móveis com gráfico ao vivo
+- Lançador de jogos com Adicionar jogo
+- Ferramenta GFX com recomendações de configuração
+- Controle de brilho
+
 ## v1.5.0: trabalha em segundo plano e avisa quando termina
 - Tarefas em segundo plano (análise, limpeza, fotos, busca, otimização rápida)
 - Progresso na notificação com botão Parar e aviso ao terminar

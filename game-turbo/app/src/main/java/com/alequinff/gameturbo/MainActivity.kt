@@ -30,7 +30,14 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.media.ExifInterface
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
+import android.opengl.EGL14
+import android.opengl.EGLConfig
+import android.opengl.GLES20
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
@@ -60,6 +67,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
@@ -89,14 +97,14 @@ class MainActivity : Activity() {
     private class Shortcut(val title: String, val subtitle: String, val action: () -> Unit)
 
     // ---------------- Paleta ----------------
-    private val cBg = Color.parseColor("#0A0A0B")
-    private val cSurface = Color.parseColor("#131316")
-    private val cBorder = Color.parseColor("#232329")
-    private val cTrack = Color.parseColor("#26262D")
+    private val cBg = Color.parseColor("#0B0B0D")
+    private val cSurface = Color.parseColor("#1C1D22")
+    private val cBorder = Color.parseColor("#2A2B31")
+    private val cTrack = Color.parseColor("#2E2F36")
     private val cText = Color.parseColor("#F4F4F5")
     private val cMuted = Color.parseColor("#8B8B94")
     private val cFaint = Color.parseColor("#5A5A64")
-    private var cAccent = Color.parseColor("#9B87F5")
+    private var cAccent = Color.parseColor("#F28C28")
     private val cGood = Color.parseColor("#4ADE80")
     private val cWarn = Color.parseColor("#FBBF24")
     private val cBad = Color.parseColor("#F87171")
@@ -146,6 +154,18 @@ class MainActivity : Activity() {
     private lateinit var photoBox: LinearLayout
     @Volatile private var photoCancel = false
     private var mediaCallback: (() -> Unit)? = null
+
+    // Painel novo
+    private lateinit var gauge: GaugeView
+    private lateinit var dashPing: TextView
+    private lateinit var dashTemp: TextView
+    private var wifiViews: NetViews? = null
+    private var cellViews: NetViews? = null
+    private lateinit var launcherGrid: LinearLayout
+    private var subPage: String? = null
+    private var gfx: GfxInfo? = null
+    private var gfxRunning = false
+    private lateinit var gfxBox: LinearLayout
 
     // Tarefas em segundo plano
     private val taskListener: () -> Unit = { onTasksChanged() }
@@ -324,7 +344,10 @@ class MainActivity : Activity() {
             return
         }
         syncGameModeState()
-        if (currentTab == 0) startRefresh()
+        if (currentTab == 0 && subPage == null) {
+            startRefresh()
+            startNetLoop()
+        }
         Tasks.appVisible = true
         Tasks.addListener(taskListener)
         onTasksChanged()
@@ -348,12 +371,16 @@ class MainActivity : Activity() {
         handler.removeCallbacks(refresher)
         Tasks.appVisible = false
         Tasks.removeListener(taskListener)
+        stopNetLoop()
     }
 
     private fun showTab(i: Int) {
         currentTab = i
+        subPage = null
+        if (::bottomBar.isInitialized && onboardingStep < 0) bottomBar.visibility = View.VISIBLE
+        stopNetLoop()
         navIcons.forEachIndexed { j, iv ->
-            val c = if (navTabs[j] == i) cText else cFaint
+            val c = if (navTabs[j] == i) cAccent else cFaint
             iv.imageTintList = ColorStateList.valueOf(c)
             navLabels[j].setTextColor(c)
         }
@@ -368,7 +395,10 @@ class MainActivity : Activity() {
                 else -> buildTools()
             }
         )
-        if (i == 0) startRefresh()
+        if (i == 0) {
+            startRefresh()
+            startNetLoop()
+        }
     }
 
     private fun startRefresh() {
@@ -381,46 +411,150 @@ class MainActivity : Activity() {
     // =====================================================================
 
     private fun buildDashboard(): View {
-        val (scroll, col, _) = page("Painel", deviceName())
+        val col = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(18), dp(16), dp(28))
+        }
+        val scroll = ScrollView(ctx).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
+            addView(col)
+        }
 
         val upd = savedRelease()
         if (upd != null) {
             col.addView(card().apply {
-                background = surface(18, alpha(cAccent, 28), alpha(cAccent, 110))
+                background = surface(24, alpha(cAccent, 28), alpha(cAccent, 110))
                 addView(tv("Atualização disponível", 16f, cText, fontMedium))
                 addView(tv("A versão ${upd.version} está pronta para instalar.", 13f, cMuted).apply {
                     setPadding(0, dp(2), 0, 0)
                 })
                 addView(primaryButton("Ver novidades e atualizar") { showUpdateDialog(upd) })
             })
-            col.addView(space(12))
+            col.addView(space(14))
         }
 
-        val rings = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-        ringRam = RingView(ctx)
-        ringStorage = RingView(ctx)
-        ringBattery = RingView(ctx)
-        ramDetail = tv("", 11f, cFaint)
-        storageDetail = tv("", 11f, cFaint)
-        batteryDetail = tv("", 11f, cFaint)
-        rings.addView(ringColumn(ringRam, "Memória", ramDetail), lp(0, wrap, 1f))
-        rings.addView(ringColumn(ringStorage, "Armazenamento", storageDetail), lp(0, wrap, 1f))
-        rings.addView(ringColumn(ringBattery, "Bateria", batteryDetail), lp(0, wrap, 1f))
-        col.addView(card().apply {
-            setPadding(dp(8), dp(22), dp(8), dp(20))
-            addView(rings)
+        // Painel de controle
+        val hero = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = surface(30, cSurface, null)
+            setPadding(dp(14), dp(20), dp(14), dp(20))
+        }
+        val head = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        head.addView(View(ctx), lp(dp(28), 1))
+        head.addView(tv("PAINEL DE CONTROLE", 16f, cText, Typeface.DEFAULT_BOLD).apply {
+            letterSpacing = 0.2f
+            gravity = Gravity.CENTER
+            maxLines = 1
+        }, lp(0, wrap, 1f))
+        head.addView(icon(R.drawable.ic_settings, cAccent).apply { setOnClickListener { showTab(3) } }, lp(dp(28), dp(28)))
+        hero.addView(head)
+        val stats = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(18), 0, 0)
+        }
+        dashPing = tv("--", 19f, cText, Typeface.DEFAULT_BOLD)
+        stats.addView(statBubble(R.drawable.ic_speed, dashPing, "PING"), lp(0, wrap, 1f))
+        val mid = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        gauge = GaugeView(ctx).apply { track = cTrack }
+        mid.addView(gauge, lp(dp(148), dp(148)))
+        mid.addView(tv("MEMÓRIA", 13f, cMuted, Typeface.DEFAULT_BOLD).apply {
+            letterSpacing = 0.2f
+            setPadding(0, dp(6), 0, 0)
         })
+        stats.addView(mid, lp(wrap, wrap))
+        dashTemp = tv("--", 19f, cText, Typeface.DEFAULT_BOLD)
+        stats.addView(statBubble(R.drawable.ic_flame, dashTemp, "TEMP"), lp(0, wrap, 1f))
+        hero.addView(stats)
+        col.addView(hero, lp(match, wrap))
 
-        // Otimização rápida
-        col.addView(space(12))
-        col.addView(card().apply {
-            addView(tv("Otimização rápida", 17f, cText, fontMedium))
-            val total = AutoClean.totalFreed(ctx)
-            val sub = if (total > 0) "Já liberou ${fmt(total)} no seu celular"
-            else "Limpa lixo, cache dos apps e hiberna apps com um toque"
-            addView(tv(sub, 13f, cMuted).apply { setPadding(0, dp(2), 0, 0) })
-            addView(primaryButton("Otimizar agora") { quickOptimize() })
+        // Atalhos
+        col.addView(space(14))
+        val tiles = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+        tiles.addView(tile(R.drawable.ic_tile, "AUTO", true) { quickOptimize() }, tileLp())
+        tiles.addView(tile(R.drawable.ic_moon, "HIBERNAR", false) { hibernateNow(null, null) }, tileLp())
+        tiles.addView(tile(R.drawable.ic_hud, "HUD DE\nJOGO", prefs.getBoolean("hud", false)) { toggleHud() }, tileLp())
+        tiles.addView(tile(R.drawable.ic_tune, "GFX", false) { openSub("gfx") }, tileLp())
+        tiles.addView(tile(R.drawable.ic_analytics, "ANÁLISE", false) {
+            showTab(2)
+            startAnalysis()
+        }, tileLp())
+        col.addView(tiles)
+
+        // Redes
+        col.addView(space(10))
+        val nets = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+        val w = netCard(R.drawable.ic_wifi, "Wi-Fi")
+        val m = netCard(R.drawable.ic_signal, "Móvel")
+        wifiViews = w
+        cellViews = m
+        nets.addView(w.root, lp(0, wrap, 1f).apply { marginEnd = dp(6) })
+        nets.addView(m.root, lp(0, wrap, 1f).apply { marginStart = dp(6) })
+        col.addView(nets)
+
+        // Lançador de jogos
+        col.addView(space(8))
+        val launcher = FrameLayout(ctx)
+        val lcard = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = surface(30, cSurface, null)
+            setPadding(dp(10), dp(38), dp(10), dp(18))
+        }
+        launcherGrid = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        lcard.addView(launcherGrid)
+        val tip = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(14), dp(14), dp(10), 0)
+        }
+        tip.addView(icon(R.drawable.ic_bulb, cWarn), lp(dp(16), dp(16)).apply { topMargin = dp(2) })
+        tip.addView(tv("Dica: segure qualquer jogo para ver o perfil personalizado e o atalho de 1 toque", 13f, cMuted).apply {
+            setPadding(dp(10), 0, 0, 0)
         })
+        lcard.addView(tip)
+        launcher.addView(lcard, FrameLayout.LayoutParams(match, wrap).apply { topMargin = dp(18) })
+        launcher.addView(tv("LANÇADOR DE JOGOS", 13f, cBg, Typeface.DEFAULT_BOLD).apply {
+            letterSpacing = 0.15f
+            background = surface(16, cAccent, null)
+            setPadding(dp(28), dp(9), dp(28), dp(9))
+        }, FrameLayout.LayoutParams(wrap, wrap, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        col.addView(launcher)
+        renderLauncher()
+        if (appsCache.isEmpty()) {
+            Thread {
+                val apps = loadApps()
+                runOnUiThread {
+                    appsCache = apps
+                    if (currentTab == 0 && subPage == null) renderLauncher()
+                }
+            }.start()
+        }
+
+        // Controles rápidos
+        col.addView(space(14))
+        val quick = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = surface(30, cSurface, null)
+            setPadding(dp(6), dp(16), dp(6), dp(14))
+        }
+        quick.addView(quickToggle(R.drawable.ic_dnd, "NÃO\nPERTURBE", isGameOn()) {
+            setGameMode(!isGameOn(), true)
+            showTab(0)
+        }, lp(0, wrap, 1f))
+        quick.addView(quickToggle(R.drawable.ic_brightness, "BRILHO", false) { showBrightness() }, lp(0, wrap, 1f))
+        quick.addView(quickToggle(R.drawable.ic_wifi, "WI-FI", false) {
+            openIntents(Intent(Settings.Panel.ACTION_WIFI), Intent(Settings.ACTION_WIFI_SETTINGS))
+        }, lp(0, wrap, 1f))
+        quick.addView(quickToggle(R.drawable.ic_battery, "BATERIA", false) {
+            openIntents(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS))
+        }, lp(0, wrap, 1f))
+        col.addView(quick, lp(match, wrap))
 
         // Modo Jogo
         col.addView(section("Modo Jogo"))
@@ -441,7 +575,7 @@ class MainActivity : Activity() {
             addView(
                 switchRow(
                     "Ativar ao abrir um jogo",
-                    "Liga sozinho quando você joga pelo Game Turbo",
+                    "Liga sozinho quando você joga pelo Overdrive",
                     prefs.getBoolean("autoMode", true)
                 ) { v -> prefs.edit().putBoolean("autoMode", v).apply() }
             )
@@ -517,51 +651,25 @@ class MainActivity : Activity() {
         return scroll
     }
 
-    private fun ringColumn(ring: RingView, title: String, detail: TextView): View {
-        val c = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-        }
-        ring.trackColor = cTrack
-        c.addView(ring, lp(dp(78), dp(78)))
-        c.addView(tv(title, 12f, cMuted, fontMedium).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, dp(12), 0, 0)
-        })
-        detail.gravity = Gravity.CENTER
-        detail.setPadding(0, dp(2), 0, 0)
-        c.addView(detail)
-        return c
-    }
-
     private fun updateStats() {
-        if (currentTab != 0 || !::ringRam.isInitialized) return
+        if (currentTab != 0 || subPage != null || !::gauge.isInitialized) return
 
         val am = getSystemService(ActivityManager::class.java)
         val mi = ActivityManager.MemoryInfo()
         am.getMemoryInfo(mi)
         val ramUsed = mi.totalMem - mi.availMem
         val ramPct = if (mi.totalMem > 0) (ramUsed * 100 / mi.totalMem).toInt() else 0
-        ringRam.set(ramPct / 100f, "$ramPct%", if (ramPct >= 85) cWarn else cAccent)
-        ramDetail.text = "${fmt(ramUsed)} / ${fmt(mi.totalMem)}"
-
-        val st = StatFs(Environment.getDataDirectory().path)
-        val used = st.totalBytes - st.availableBytes
-        val stPct = if (st.totalBytes > 0) (used * 100 / st.totalBytes).toInt() else 0
-        ringStorage.set(stPct / 100f, "$stPct%", if (stPct >= 90) cBad else cAccent)
-        storageDetail.text = "${fmt(st.availableBytes)} livres"
+        gauge.set(
+            ramPct / 100f, "$ramPct%",
+            String.format("%.1fG/%.0fG", ramUsed / 1e9, Math.ceil(mi.totalMem / 1e9)),
+            if (ramPct >= 85) cWarn else cAccent
+        )
 
         val b = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         if (b != null) {
-            val level = b.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
-            val scale = b.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
-            val pct = if (level >= 0 && scale > 0) level * 100 / scale else 0
-            val charging = b.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
-            ringBattery.set(pct / 100f, "$pct%", if (pct <= 15) cBad else cGood)
-            batteryDetail.text = if (charging) "Carregando" else "Na bateria"
-
             val temp = b.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10f
             tempValue.text = String.format("%.1f °C", temp)
+            dashTemp.text = String.format("%.0f°C", temp)
 
             val thermal = try {
                 getSystemService(PowerManager::class.java).currentThermalStatus
@@ -582,14 +690,17 @@ class MainActivity : Activity() {
                 0 -> {
                     updatePill(tempPill, "Normal", cGood)
                     tempHint.text = "Temperatura ideal para jogar."
+                    dashTemp.setTextColor(cText)
                 }
                 1 -> {
                     updatePill(tempPill, "Morno", cWarn)
                     tempHint.text = "Tire a capinha e evite jogar carregando para não perder desempenho."
+                    dashTemp.setTextColor(cWarn)
                 }
                 else -> {
                     updatePill(tempPill, "Quente", cBad)
                     tempHint.text = "O sistema já está reduzindo o desempenho. Deixe esfriar um pouco."
+                    dashTemp.setTextColor(cBad)
                 }
             }
         }
@@ -653,7 +764,7 @@ class MainActivity : Activity() {
     private fun setGameMode(on: Boolean, askPermission: Boolean): Boolean {
         if (!GameMode.hasAccess(this)) {
             if (askPermission) {
-                toast("Ative o Game Turbo na lista do Não Perturbe e volte aqui.")
+                toast("Ative o Overdrive na lista do Não Perturbe e volte aqui.")
                 openIntents(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
             }
             return false
@@ -1133,7 +1244,7 @@ class MainActivity : Activity() {
         if (r.stopped > 0) lines.add("${r.stopped} ${if (r.stopped == 1) "app hibernado" else "apps hibernados"}")
         if (r.cancelled) lines.add("Interrompido antes do fim")
         val msg = lines.joinToString("\n") { "• $it" } +
-            "\n\nTotal liberado pelo Game Turbo: ${fmt(AutoClean.totalFreed(ctx))}"
+            "\n\nTotal liberado pelo Overdrive: ${fmt(AutoClean.totalFreed(ctx))}"
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(if (r.cancelled) "Limpeza interrompida" else "Limpeza concluída")
             .setMessage(msg)
@@ -1163,7 +1274,7 @@ class MainActivity : Activity() {
             "Como ativar:\n" +
             "1. Toque em Abrir acessibilidade\n" +
             "2. Entre em Apps instalados (ou Serviços baixados)\n" +
-            "3. Escolha Game Turbo: Assistente de limpeza e ative\n\n" +
+            "3. Escolha Overdrive: Assistente de limpeza e ative\n\n" +
             "Se o Android avisar que a configuração é restrita: toque em Informações do app, " +
             "abra o menu ⋮ no canto, escolha Permitir configurações restritas e tente de novo."
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
@@ -1707,7 +1818,7 @@ class MainActivity : Activity() {
         col.addView(section("Assistente de limpeza"))
         col.addView(card().apply {
             setPadding(dp(16), dp(6), dp(12), dp(6))
-            addView(settingRow("Testar o Assistente", "Limpa o cache do próprio Game Turbo para ver se funciona") { testAssistant() })
+            addView(settingRow("Testar o Assistente", "Limpa o cache do próprio Overdrive para ver se funciona") { testAssistant() })
             addView(divider(4))
             addView(settingRow("Relatório do Assistente", "Veja e copie onde ele falhou no seu celular") { showAssistantReport() })
         })
@@ -1741,7 +1852,7 @@ class MainActivity : Activity() {
             addView(divider(4))
             addView(settingRow("Testar notificação", "Envia um aviso de exemplo agora") { testNotification() })
             addView(divider(4))
-            addView(settingRow("Som e estilo dos avisos", "Abre as configurações de notificação do Game Turbo") {
+            addView(settingRow("Som e estilo dos avisos", "Abre as configurações de notificação do Overdrive") {
                 openIntents(
                     Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
                 )
@@ -1759,7 +1870,7 @@ class MainActivity : Activity() {
             addView(settingRow("Widget na tela inicial", "Números do celular, Otimizar e Modo Jogo") { addWidget() })
         })
 
-        col.addView(section("Game Turbo"))
+        col.addView(section("Overdrive"))
         col.addView(card().apply {
             setPadding(dp(16), dp(6), dp(12), dp(6))
             if (Build.VERSION.SDK_INT >= 33) {
@@ -1772,12 +1883,12 @@ class MainActivity : Activity() {
             addView(divider(4))
             addView(settingRow("Verificar atualizações", "Versão instalada: ${appVersion()}") { checkUpdates(true) })
             addView(divider(4))
-            addView(settingRow("Sobre o Game Turbo", "Como funciona e o que ele faz de verdade") { showAbout() })
+            addView(settingRow("Sobre o Overdrive", "Como funciona e o que ele faz de verdade") { showAbout() })
             addView(divider(4))
             addView(settingRow("Ver boas-vindas de novo", "Revise permissões e dicas") { showOnboarding(0) })
         })
 
-        col.addView(tv("Game Turbo v${appVersion()}", 12f, cFaint).apply {
+        col.addView(tv("Overdrive v${appVersion()}", 12f, cFaint).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(28), 0, 0)
         }, lp(match, wrap))
@@ -1914,7 +2025,7 @@ class MainActivity : Activity() {
                     setImageResource(R.drawable.ic_bolt)
                     background = surface(26, cSurface, cBorder)
                 }, lp(dp(88), dp(88)))
-                body.addView(tv("Game Turbo", 34f, cText, fontMedium).apply { setPadding(0, dp(28), 0, 0) })
+                body.addView(tv("Overdrive", 34f, cText, fontMedium).apply { setPadding(0, dp(28), 0, 0) })
                 body.addView(
                     tv("Seu celular pronto para jogar. Sem truques, só o que funciona de verdade.", 16f, cMuted)
                         .apply { setPadding(0, dp(8), 0, dp(28)) }
@@ -1929,7 +2040,7 @@ class MainActivity : Activity() {
             1 -> {
                 body.addView(tv("Permissões", 34f, cText, fontMedium))
                 body.addView(
-                    tv("O Game Turbo só pede o que usa. Você pode mudar isso depois.", 16f, cMuted)
+                    tv("O Overdrive só pede o que usa. Você pode mudar isso depois.", 16f, cMuted)
                         .apply { setPadding(0, dp(8), 0, dp(28)) }
                 )
                 val mediaOk = mediaPermissions().any { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
@@ -2026,11 +2137,11 @@ class MainActivity : Activity() {
         return row
     }
 
-    private fun smallButton(s: String, onClick: () -> Unit): TextView = tv(s, 13f, cBg, fontMedium).apply {
+    private fun smallButton(s: String, onClick: () -> Unit): TextView = tv(s, 13f, cBg, Typeface.DEFAULT_BOLD).apply {
         gravity = Gravity.CENTER
         background = RippleDrawable(
             ColorStateList.valueOf(Color.argb(40, 0, 0, 0)),
-            surface(50, cText, null),
+            surface(50, cAccent, null),
             null
         )
         setPadding(dp(16), dp(8), dp(16), dp(8))
@@ -2095,17 +2206,17 @@ class MainActivity : Activity() {
 
     private fun showAbout() {
         val plays = prefs.getInt("playsTotal", 0)
-        val msg = "O Game Turbo não usa truques de \"limpar RAM\". No Android isso deixa o celular mais lento, " +
+        val msg = "O Overdrive não usa truques de \"limpar RAM\". No Android isso deixa o celular mais lento, " +
             "porque os apps fechados reabrem e gastam mais bateria.\n\n" +
             "O que ele faz de verdade:\n" +
             "• Silencia notificações durante o jogo\n" +
             "• Mostra a temperatura e avisa antes do celular perder desempenho\n" +
             "• Ajuda a liberar espaço com segurança\n" +
             "• Mede o ping até servidores de jogos\n\n" +
-            "Jogos abertos pelo Game Turbo: $plays\n\n" +
+            "Jogos abertos pelo Overdrive: $plays\n\n" +
             "Sem anúncios e sem coleta de dados."
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Game Turbo v${appVersion()}")
+            .setTitle("Overdrive v${appVersion()}")
             .setMessage(msg)
             .setPositiveButton("Entendi", null)
             .show()
@@ -2163,7 +2274,7 @@ class MainActivity : Activity() {
     private fun showUpdateDialog(r: Updater.Release) {
         val notes = Updater.plainNotes(r.notes).take(1500)
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Game Turbo v${r.version} disponível")
+            .setTitle("Overdrive v${r.version} disponível")
             .setMessage(if (notes.isBlank()) "Uma nova versão está pronta para instalar." else notes)
             .setPositiveButton("Atualizar") { _, _ -> downloadUpdate(r) }
             .setNeutralButton("Pelo navegador") { _, _ -> openIntents(Intent(Intent.ACTION_VIEW, Uri.parse(r.apkUrl))) }
@@ -2173,14 +2284,14 @@ class MainActivity : Activity() {
 
     private fun downloadUpdate(r: Updater.Release) {
         if (!packageManager.canRequestPackageInstalls()) {
-            toast("Permita que o Game Turbo instale a atualização e toque em Atualizar de novo.")
+            toast("Permita que o Overdrive instale a atualização e toque em Atualizar de novo.")
             openIntents(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
             return
         }
         try {
             File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), r.apkName).delete()
             val req = DownloadManager.Request(Uri.parse(r.apkUrl))
-                .setTitle("Game Turbo v${r.version}")
+                .setTitle("Overdrive v${r.version}")
                 .setMimeType("application/vnd.android.package-archive")
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 .setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, r.apkName)
@@ -2254,7 +2365,7 @@ class MainActivity : Activity() {
         val label = try {
             applicationInfo.loadLabel(packageManager).toString()
         } catch (e: Exception) {
-            "Game Turbo"
+            "Overdrive"
         }
         val ok = CleanerService.start(
             listOf(CleanerService.Step(CleanerService.MODE_CACHE, packageName, label)),
@@ -2266,7 +2377,7 @@ class MainActivity : Activity() {
     private fun showAssistantReport() {
         val log = prefs.getString("a11yLog", "") ?: ""
         val header = "Aparelho: ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} · " +
-            "Game Turbo ${appVersion()}\n\n"
+            "Overdrive ${appVersion()}\n\n"
         val body = if (log.isBlank()) "Nenhuma falha registrada. O Assistente funcionou em todas as telas até agora." else log
         val full = header + body
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
@@ -2274,7 +2385,7 @@ class MainActivity : Activity() {
             .setMessage(full)
             .setPositiveButton("Copiar") { _, _ ->
                 getSystemService(ClipboardManager::class.java)
-                    .setPrimaryClip(ClipData.newPlainText("Relatório Game Turbo", full))
+                    .setPrimaryClip(ClipData.newPlainText("Relatório Overdrive", full))
                 toast("Relatório copiado. É só colar na conversa.")
             }
             .setNeutralButton("Apagar") { _, _ -> prefs.edit().remove("a11yLog").apply() }
@@ -2474,7 +2585,7 @@ class MainActivity : Activity() {
         if (m != null && m.isRequestPinAppWidgetSupported) {
             m.requestPinAppWidget(ComponentName(this, TurboWidget::class.java), null, null)
         } else {
-            toast("Segure um espaço vazio da tela inicial › Widgets › Game Turbo.")
+            toast("Segure um espaço vazio da tela inicial › Widgets › Overdrive.")
         }
     }
 
@@ -2767,7 +2878,7 @@ class MainActivity : Activity() {
         fun paint(sel: Int) {
             items.forEachIndexed { i, t ->
                 val on = i == sel
-                t.background = if (on) surface(50, cText, null) else surface(50, cSurface, cBorder)
+                t.background = if (on) surface(50, cAccent, null) else surface(50, cSurface, cBorder)
                 t.setTextColor(if (on) cBg else cMuted)
             }
         }
@@ -3072,7 +3183,7 @@ class MainActivity : Activity() {
             prefs.edit().putBoolean("askedNotif", true).apply()
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), reqNotif)
         } else {
-            toast("Ative as notificações do Game Turbo nesta tela.")
+            toast("Ative as notificações do Overdrive nesta tela.")
             openIntents(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
         }
     }
@@ -3084,10 +3195,886 @@ class MainActivity : Activity() {
         }
         Notifs.done(
             ctx, "Tudo certo!",
-            "É assim que o Game Turbo avisa quando termina uma tarefa em segundo plano.",
+            "É assim que o Overdrive avisa quando termina uma tarefa em segundo plano.",
             3, force = true
         )
         toast("Notificação enviada. Puxe a barra de notificações para ver.")
+    }
+
+    // =====================================================================
+    // Peças do Painel
+    // =====================================================================
+
+    private class NetViews(
+        val root: FrameLayout,
+        val badge: TextView,
+        val iconBox: FrameLayout,
+        val iconView: ImageView,
+        val quality: TextView,
+        val value: TextView,
+        val chart: PingChartView
+    )
+
+    private fun icon(res: Int, color: Int): ImageView = ImageView(ctx).apply {
+        setImageResource(res)
+        imageTintList = ColorStateList.valueOf(color)
+    }
+
+    private fun oval(fill: Int, stroke: Int?, strokeDp: Int = 2): GradientDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(fill)
+        if (stroke != null) setStroke(dp(strokeDp), stroke)
+    }
+
+    private fun statBubble(res: Int, value: TextView, label: String): View {
+        val c = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        val circle = FrameLayout(ctx).apply { background = oval(alpha(cAccent, 40), null) }
+        circle.addView(icon(res, cAccent), FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER))
+        c.addView(circle, lp(dp(58), dp(58)))
+        value.gravity = Gravity.CENTER
+        value.setPadding(0, dp(10), 0, 0)
+        c.addView(value)
+        c.addView(tv(label, 12f, cMuted, Typeface.DEFAULT_BOLD).apply {
+            letterSpacing = 0.2f
+            setPadding(0, dp(4), 0, 0)
+        })
+        return c
+    }
+
+    private fun tileLp(): LinearLayout.LayoutParams = lp(0, dp(96), 1f).apply {
+        marginStart = dp(3)
+        marginEnd = dp(3)
+    }
+
+    private fun tile(res: Int, label: String, highlight: Boolean, onClick: () -> Unit): View {
+        val t = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(2), dp(10), dp(2), dp(8))
+            background = RippleDrawable(
+                ColorStateList.valueOf(alpha(cAccent, 60)),
+                GradientDrawable().apply {
+                    setColor(if (highlight) alpha(cAccent, 34) else cSurface)
+                    cornerRadius = dp(18).toFloat()
+                    setStroke(dp(1), alpha(cAccent, 150))
+                },
+                null
+            )
+            setOnClickListener { onClick() }
+        }
+        t.addView(icon(res, if (highlight) cAccent else cText), lp(dp(26), dp(26)))
+        t.addView(tv(label, 10.5f, cText, Typeface.DEFAULT_BOLD).apply {
+            gravity = Gravity.CENTER
+            maxLines = 2
+            setPadding(0, dp(8), 0, 0)
+        })
+        return t
+    }
+
+    private fun quickToggle(res: Int, label: String, on: Boolean, onClick: () -> Unit): View {
+        val c = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setOnClickListener { onClick() }
+        }
+        val circle = FrameLayout(ctx).apply {
+            background = RippleDrawable(
+                ColorStateList.valueOf(alpha(cAccent, 70)),
+                oval(if (on) cAccent else cSurface, cAccent),
+                null
+            )
+        }
+        circle.addView(icon(res, if (on) cBg else cText), FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER))
+        c.addView(circle, lp(dp(58), dp(58)))
+        c.addView(tv(label, 10.5f, if (on) cAccent else cText, Typeface.DEFAULT_BOLD).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, 0)
+        })
+        return c
+    }
+
+    private fun netCard(res: Int, title: String): NetViews {
+        val root = FrameLayout(ctx)
+        val card = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = surface(24, cSurface, null)
+            setPadding(dp(12), dp(16), dp(12), dp(12))
+        }
+        val head = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val iconBox = FrameLayout(ctx).apply { background = oval(cSurface, cMuted) }
+        val iv = icon(res, cMuted)
+        iconBox.addView(iv, FrameLayout.LayoutParams(dp(17), dp(17), Gravity.CENTER))
+        head.addView(iconBox, lp(dp(34), dp(34)))
+        val texts = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), 0, dp(4), 0)
+        }
+        texts.addView(tv(title, 14f, cText, Typeface.DEFAULT_BOLD).apply { maxLines = 1 })
+        val quality = tv("…", 10f, cMuted, Typeface.DEFAULT_BOLD).apply {
+            letterSpacing = 0.08f
+            maxLines = 1
+        }
+        texts.addView(quality)
+        head.addView(texts, lp(0, wrap, 1f))
+        val value = tv("--", 19f, cText, Typeface.DEFAULT_BOLD)
+        head.addView(value)
+        head.addView(tv(" ms", 10f, cMuted, Typeface.DEFAULT_BOLD))
+        card.addView(head)
+        val chart = PingChartView(ctx)
+        card.addView(chart, lp(match, dp(58)).apply { topMargin = dp(12) })
+        root.addView(card, FrameLayout.LayoutParams(match, wrap).apply { topMargin = dp(12) })
+        val badge = tv("PRINCIPAL", 10f, cBg, Typeface.DEFAULT_BOLD).apply {
+            background = surface(8, cAccent, null)
+            setPadding(dp(8), dp(3), dp(8), dp(3))
+            visibility = View.GONE
+        }
+        root.addView(badge, FrameLayout.LayoutParams(wrap, wrap).apply { marginStart = dp(16) })
+        return NetViews(root, badge, iconBox, iv, quality, value, chart)
+    }
+
+    private fun toggleHud() {
+        val on = !prefs.getBoolean("hud", false)
+        prefs.edit().putBoolean("hud", on).apply()
+        toast(if (on) "HUD de jogo ligado: aparece por cima das partidas" else "HUD de jogo desligado")
+        if (on && !CleanerService.isEnabled(ctx)) showAssistantSetup()
+        showTab(0)
+    }
+
+    // ---------------- Ping das redes ----------------
+
+    @Volatile private var netGen = 0
+    @Volatile private var cellNetwork: Network? = null
+    private var cellCallback: ConnectivityManager.NetworkCallback? = null
+
+    private fun startNetLoop() {
+        val gen = ++netGen
+        requestCellular()
+        Thread {
+            val addr = try {
+                InetAddress.getByName("1.1.1.1")
+            } catch (e: Exception) {
+                null
+            }
+            while (gen == netGen) {
+                val snap = netSnapshot()
+                val wPing = pingVia(snap.first, addr)
+                val cPing = pingVia(snap.second, addr)
+                runOnUiThread {
+                    if (gen == netGen) updateNet(snap.first != null, wPing, snap.second != null, cPing, snap.third)
+                }
+                try {
+                    Thread.sleep(2000)
+                } catch (e: InterruptedException) {
+                    break
+                }
+            }
+        }.start()
+    }
+
+    private fun stopNetLoop() {
+        netGen++
+        releaseCellular()
+    }
+
+    /** Rede Wi-Fi, rede móvel e se o Wi-Fi é a principal. */
+    @Suppress("DEPRECATION")
+    private fun netSnapshot(): Triple<Network?, Network?, Boolean> {
+        val cm = getSystemService(ConnectivityManager::class.java)
+        var wifi: Network? = null
+        var cell: Network? = cellNetwork
+        try {
+            for (n in cm.allNetworks) {
+                val caps = cm.getNetworkCapabilities(n) ?: continue
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) wifi = n
+                if (cell == null && caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) cell = n
+            }
+        } catch (e: Exception) {
+            // sem acesso às redes
+        }
+        val active = cm.activeNetwork
+        val wifiMain = active != null && cm.getNetworkCapabilities(active)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        return Triple(wifi, cell, wifiMain)
+    }
+
+    private fun requestCellular() {
+        if (cellCallback != null) return
+        try {
+            val cm = getSystemService(ConnectivityManager::class.java)
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    cellNetwork = network
+                }
+
+                override fun onLost(network: Network) {
+                    if (cellNetwork == network) cellNetwork = null
+                }
+            }
+            cm.requestNetwork(
+                NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
+                    .build(),
+                cb
+            )
+            cellCallback = cb
+        } catch (e: Exception) {
+            // sem dados móveis
+        }
+    }
+
+    private fun releaseCellular() {
+        val cb = cellCallback ?: return
+        try {
+            getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(cb)
+        } catch (e: Exception) {
+            // já liberado
+        }
+        cellCallback = null
+        cellNetwork = null
+    }
+
+    private fun pingVia(net: Network?, addr: InetAddress?): Long? {
+        if (net == null || addr == null) return null
+        return try {
+            Socket().use { s ->
+                net.bindSocket(s)
+                val t0 = System.nanoTime()
+                s.connect(InetSocketAddress(addr, 443), 1500)
+                (System.nanoTime() - t0) / 1_000_000
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun updateNet(hasWifi: Boolean, wifiMs: Long?, hasCell: Boolean, cellMs: Long?, wifiMain: Boolean) {
+        wifiViews?.let { applyNet(it, hasWifi, wifiMs, hasWifi && wifiMain) }
+        cellViews?.let { applyNet(it, hasCell, cellMs, hasCell && !wifiMain) }
+        val main = if (wifiMain) wifiMs else cellMs ?: wifiMs
+        if (::dashPing.isInitialized) dashPing.text = if (main != null) "${main}MS" else "--"
+    }
+
+    private fun applyNet(v: NetViews, connected: Boolean, ms: Long?, principal: Boolean) {
+        v.badge.visibility = if (principal) View.VISIBLE else View.GONE
+        if (!connected) {
+            v.quality.text = "OFFLINE"
+            v.quality.setTextColor(cMuted)
+            v.value.text = "--"
+            v.value.setTextColor(cText)
+            v.iconView.imageTintList = ColorStateList.valueOf(cMuted)
+            v.iconBox.background = oval(cSurface, cMuted)
+            v.chart.setOffline()
+            return
+        }
+        val (label, color) = when {
+            ms == null -> "SEM RESPOSTA" to cBad
+            ms < 50 -> "EXCELENTE" to cGood
+            ms < 100 -> "BOM" to cGood
+            ms < 150 -> "REGULAR" to cWarn
+            else -> "RUIM" to cBad
+        }
+        v.quality.text = label
+        v.quality.setTextColor(color)
+        v.value.text = ms?.toString() ?: "--"
+        v.value.setTextColor(color)
+        v.iconView.imageTintList = ColorStateList.valueOf(color)
+        v.iconBox.background = oval(alpha(color, 30), color)
+        v.chart.push(ms, color)
+    }
+
+    // ---------------- Lançador de jogos ----------------
+
+    private fun renderLauncher() {
+        if (!::launcherGrid.isInitialized) return
+        val grid = launcherGrid
+        grid.removeAllViews()
+        val games = appsCache.filter { it.isGame }
+            .sortedWith(compareByDescending<AppItem> { it.lastPlayed }.thenBy { it.label.lowercase() })
+            .take(7)
+        val cells = mutableListOf<View>()
+        cells.add(launcherCell(null))
+        games.forEach { cells.add(launcherCell(it)) }
+        cells.chunked(4).forEach { rowCells ->
+            val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+            rowCells.forEach { row.addView(it, lp(0, wrap, 1f)) }
+            repeat(4 - rowCells.size) { row.addView(View(ctx), lp(0, 1, 1f)) }
+            grid.addView(row)
+        }
+        if (appsCache.isNotEmpty() && games.isEmpty()) {
+            grid.addView(tv("Nenhum jogo ainda. Toque em Adicionar jogo.", 13f, cMuted).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(8), 0, 0)
+            }, lp(match, wrap))
+        }
+    }
+
+    private fun launcherCell(app: AppItem?): View {
+        val cell = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(2), dp(8), dp(2), dp(8))
+        }
+        val box = FrameLayout(ctx).apply {
+            background = RippleDrawable(
+                ColorStateList.valueOf(alpha(cAccent, 60)),
+                GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(Color.parseColor("#141519"), Color.parseColor("#0E0F12"))
+                ).apply { cornerRadius = dp(20).toFloat() },
+                null
+            )
+        }
+        if (app == null) {
+            box.addView(icon(R.drawable.ic_add, cAccent), FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER))
+            box.setOnClickListener { showAddGame() }
+        } else {
+            box.addView(ImageView(ctx).apply { setImageDrawable(app.icon) }, FrameLayout.LayoutParams(dp(50), dp(50), Gravity.CENTER))
+            box.setOnClickListener { launchGame(app, prefs.getBoolean("autoMode", true)) }
+            box.setOnLongClickListener {
+                gameOptions(app)
+                true
+            }
+        }
+        cell.addView(box, lp(dp(66), dp(66)))
+        cell.addView(tv(app?.label ?: "Adicionar jogo", 12f, cText, fontMedium).apply {
+            gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, dp(8), 0, 0)
+        }, lp(match, wrap))
+        return cell
+    }
+
+    private fun showAddGame() {
+        if (appsCache.isEmpty()) {
+            toast("Carregando seus apps…")
+            return
+        }
+        val others = appsCache.filter { !it.isGame }.sortedBy { it.label.lowercase() }
+        if (others.isEmpty()) {
+            toast("Todos os seus apps já estão nos jogos.")
+            return
+        }
+        val checked = BooleanArray(others.size)
+        val labels = Array<CharSequence>(others.size) { others[it].label }
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Adicionar jogos")
+            .setMultiChoiceItems(labels, checked) { _, which, isChecked -> checked[which] = isChecked }
+            .setPositiveButton("Adicionar") { _, _ ->
+                val chosen = others.filterIndexed { i, _ -> checked[i] }.map { it.pkg }.toSet()
+                if (chosen.isEmpty()) return@setPositiveButton
+                val favs = (prefs.getStringSet("favs", emptySet()) ?: emptySet()).toMutableSet()
+                val notGames = (prefs.getStringSet("notGames", emptySet()) ?: emptySet()).toMutableSet()
+                favs.addAll(chosen)
+                notGames.removeAll(chosen)
+                prefs.edit().putStringSet("favs", favs).putStringSet("notGames", notGames).apply()
+                appsCache = appsCache.map { if (it.pkg in chosen) it.copy(isGame = true) else it }
+                renderLauncher()
+                toast(if (chosen.size == 1) "Jogo adicionado" else "${chosen.size} jogos adicionados")
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    // ---------------- Brilho ----------------
+
+    private fun showBrightness() {
+        if (!Settings.System.canWrite(ctx)) {
+            AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Brilho")
+                .setMessage("Para ajustar o brilho por aqui, permita que o Overdrive altere as configurações do sistema.")
+                .setPositiveButton("Permitir") { _, _ ->
+                    openIntents(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName")))
+                }
+                .setNegativeButton("Agora não", null)
+                .show()
+            return
+        }
+        val cr = contentResolver
+        val current = try {
+            Settings.System.getInt(cr, Settings.System.SCREEN_BRIGHTNESS)
+        } catch (e: Exception) {
+            128
+        }
+        val auto = try {
+            Settings.System.getInt(cr, Settings.System.SCREEN_BRIGHTNESS_MODE) == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
+        } catch (e: Exception) {
+            false
+        }
+        val box = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(8), dp(22), dp(8))
+        }
+        val label = tv("${current * 100 / 255}%", 30f, cText, Typeface.DEFAULT_BOLD).apply { gravity = Gravity.CENTER }
+        box.addView(label, lp(match, wrap))
+        var autoSwitch: Switch? = null
+        fun setBright(v: Int) {
+            try {
+                Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
+                Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS, v.coerceIn(1, 255))
+            } catch (e: Exception) {
+                // sem permissão
+            }
+            label.text = "${v * 100 / 255}%"
+            autoSwitch?.isChecked = false
+        }
+        val seek = SeekBar(ctx).apply {
+            max = 255
+            progress = current.coerceIn(0, 255)
+            progressTintList = ColorStateList.valueOf(cAccent)
+            thumbTintList = ColorStateList.valueOf(cAccent)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                    if (fromUser) setBright(p)
+                }
+
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {}
+            })
+        }
+        box.addView(seek, lp(match, wrap).apply { topMargin = dp(12) })
+        val presets = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf(50, 75, 100).forEach { pct ->
+            presets.addView(smallButton("$pct%") {
+                val v = 255 * pct / 100
+                seek.progress = v
+                setBright(v)
+            }, lp(0, wrap, 1f).apply {
+                marginEnd = dp(6)
+                topMargin = dp(12)
+            })
+        }
+        box.addView(presets)
+        box.addView(divider())
+        val row = switchRow("Brilho automático", "O sistema ajusta conforme a luz do ambiente", auto) { v ->
+            try {
+                Settings.System.putInt(
+                    cr, Settings.System.SCREEN_BRIGHTNESS_MODE,
+                    if (v) Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC else Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+                )
+            } catch (e: Exception) {
+                // sem permissão
+            }
+        }
+        autoSwitch = (row as? LinearLayout)?.let { r -> (0 until r.childCount).map { r.getChildAt(it) }.filterIsInstance<Switch>().firstOrNull() }
+        box.addView(row)
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Brilho")
+            .setView(box)
+            .setPositiveButton("Pronto", null)
+            .show()
+    }
+
+    // =====================================================================
+    // Ferramenta GFX
+    // =====================================================================
+
+    private class GfxInfo(
+        val cores: Int,
+        val ramBytes: Long,
+        val maxHz: Int,
+        val longSide: Int,
+        val shortSide: Int,
+        val gpu: String,
+        val soc: String,
+        val cpuScore: Long,
+        val ready: Int,
+        val tier: Int,
+        val vulkan: Boolean,
+        val temp: Float
+    )
+
+    private val mono: Typeface = Typeface.MONOSPACE
+    private val monoBold: Typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+
+    private fun openSub(name: String) {
+        subPage = name
+        handler.removeCallbacks(refresher)
+        stopNetLoop()
+        content.removeAllViews()
+        content.addView(buildGfx())
+        bottomBar.visibility = View.GONE
+        if (gfx == null && !gfxRunning) runGfxBench()
+    }
+
+    private fun closeSub() {
+        subPage = null
+        bottomBar.visibility = View.VISIBLE
+        showTab(currentTab)
+    }
+
+    @Deprecated("Activity puro, sem AndroidX")
+    override fun onBackPressed() {
+        if (subPage != null) closeSub() else super.onBackPressed()
+    }
+
+    private fun buildGfx(): View {
+        val root = FrameLayout(ctx)
+        val col = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), 0, dp(16), dp(110))
+        }
+        val head = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(22), dp(4), dp(18))
+        }
+        head.addView(icon(R.drawable.ic_back, cAccent).apply { setOnClickListener { closeSub() } }, lp(dp(30), dp(30)))
+        head.addView(View(ctx).apply { background = oval(cAccent, null) }, lp(dp(10), dp(10)).apply { marginStart = dp(18) })
+        head.addView(tv("FERRAMENTA GFX", 18f, cText, monoBold).apply {
+            letterSpacing = 0.12f
+            maxLines = 1
+            setPadding(dp(12), 0, 0, 0)
+        })
+        col.addView(head)
+        gfxBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(gfxBox)
+        root.addView(ScrollView(ctx).apply {
+            isVerticalScrollBarEnabled = false
+            addView(col)
+        }, FrameLayout.LayoutParams(match, match))
+
+        val btn = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            background = RippleDrawable(ColorStateList.valueOf(Color.argb(50, 0, 0, 0)), surface(22, cAccent, null), null)
+            setPadding(dp(16), dp(18), dp(16), dp(18))
+            setOnClickListener { runGfxBench() }
+        }
+        btn.addView(icon(R.drawable.ic_refresh, cBg), lp(dp(22), dp(22)))
+        btn.addView(tv("VERIFICAR DISPOSITIVO NOVAMENTE", 13.5f, cBg, monoBold).apply {
+            letterSpacing = 0.08f
+            setPadding(dp(12), 0, 0, 0)
+        })
+        root.addView(btn, FrameLayout.LayoutParams(match, wrap, Gravity.BOTTOM).apply {
+            setMargins(dp(16), 0, dp(16), dp(16))
+        })
+        renderGfx()
+        return root
+    }
+
+    private fun gfxCard(): LinearLayout = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        background = surface(26, cSurface, null)
+        setPadding(dp(18), dp(18), dp(18), dp(18))
+        layoutParams = lp(match, wrap).apply { bottomMargin = dp(14) }
+    }
+
+    private fun renderGfx() {
+        if (!::gfxBox.isInitialized) return
+        val box = gfxBox
+        box.removeAllViews()
+        val g = gfx
+        if (gfxRunning || g == null) {
+            box.addView(gfxCard().apply {
+                addView(tv("ANALISANDO O HARDWARE…", 16f, cAccent, monoBold))
+                addView(tv("Medindo processador, gráficos, memória e tela", 13f, cMuted).apply { setPadding(0, dp(6), 0, 0) })
+                addView(ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).apply {
+                    isIndeterminate = true
+                    indeterminateTintList = ColorStateList.valueOf(cAccent)
+                }, lp(match, wrap).apply { topMargin = dp(14) })
+            })
+            return
+        }
+        val tierNames = listOf("BÁSICO", "INTERMEDIÁRIO", "ALTO DESEMPENHO", "ULTRA HIGH-END")
+        val t = g.tier
+
+        box.addView(gfxCard().apply {
+            val top = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            top.addView(icon(R.drawable.ic_cpu, cAccent), lp(dp(24), dp(24)))
+            top.addView(tv("HARDWARE", 17f, cText, monoBold).apply {
+                letterSpacing = 0.1f
+                setPadding(dp(12), 0, 0, 0)
+            }, lp(0, wrap, 1f))
+            top.addView(tv("SÓ RECOMENDA", 11f, cBad, mono).apply {
+                background = surface(8, alpha(cBad, 20), alpha(cBad, 160))
+                setPadding(dp(10), dp(5), dp(10), dp(5))
+            })
+            addView(top)
+            addView(tv("NÍVEL RECOMENDADO", 12f, cMuted, mono).apply { setPadding(0, dp(18), 0, 0) })
+            val tierRow = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.BOTTOM
+            }
+            tierRow.addView(tv(tierNames[t], 22f, cAccent, monoBold), lp(0, wrap, 1f))
+            tierRow.addView(tv("${g.ready}% PRONTO", 13f, cAccent, monoBold))
+            addView(tierRow)
+            val seg = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(14), 0, dp(6))
+            }
+            val filled = (g.ready + 2) / 5
+            for (i in 0 until 20) {
+                seg.addView(View(ctx).apply {
+                    background = surface(3, if (i < filled) cAccent else Color.parseColor("#111216"), null)
+                }, lp(0, dp(11), 1f).apply {
+                    marginEnd = if (i < 19) dp(3) else 0
+                })
+            }
+            addView(seg)
+            val tilesRow = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(10), 0, 0)
+            }
+            fun hw(res: Int, title: String, value: String) {
+                val c = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    background = surface(16, Color.parseColor("#15161A"), null)
+                    setPadding(dp(4), dp(14), dp(4), dp(14))
+                }
+                c.addView(icon(res, cAccent), lp(dp(26), dp(26)))
+                c.addView(tv(title, 11f, cText, mono).apply {
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(8), 0, 0)
+                })
+                c.addView(tv(value, 15f, cAccent, monoBold).apply {
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(4), 0, 0)
+                })
+                tilesRow.addView(c, lp(0, wrap, 1f).apply {
+                    marginStart = dp(3)
+                    marginEnd = dp(3)
+                })
+            }
+            hw(R.drawable.ic_cpu, "NÚCLEOS", "${g.cores} Cores")
+            hw(R.drawable.ic_speed, "RAM", String.format("%.1f GB", g.ramBytes / 1e9))
+            hw(R.drawable.ic_phone, "TELA", "${g.maxHz} Hz")
+            addView(tilesRow)
+            addView(space(12))
+            addView(infoRow("GPU", g.gpu))
+            addView(divider(8))
+            addView(infoRow("Processador", g.soc))
+            addView(divider(8))
+            addView(infoRow("Pontuação da CPU", "${g.cpuScore} pts"))
+            addView(divider(8))
+            addView(infoRow("API gráfica", if (g.vulkan) "Vulkan disponível" else "OpenGL ES"))
+        })
+
+        box.addView(gfxCard().apply {
+            val top = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            top.addView(icon(R.drawable.ic_warning, Color.parseColor("#F49A8A")), lp(dp(22), dp(22)))
+            top.addView(tv("CONFIGURAÇÕES MANUAIS NO JOGO", 13.5f, Color.parseColor("#F49A8A"), monoBold).apply {
+                setPadding(dp(10), 0, 0, 0)
+            })
+            addView(top)
+            addView(tv(
+                "Esta ferramenta só recomenda configurações gráficas. Ela não altera arquivos do jogo: " +
+                    "aplique os valores abaixo nas opções gráficas de cada jogo.",
+                14f, cText
+            ).apply { setPadding(0, dp(10), 0, 0) })
+            if (g.temp >= 40f) {
+                addView(tv(
+                    String.format("Seu celular está a %.0f °C agora. Comece um nível abaixo do recomendado.", g.temp),
+                    13f, cWarn
+                ).apply { setPadding(0, dp(10), 0, 0) })
+            }
+        })
+
+        val targetShort = listOf(720, 900, 1080, 1440)[t]
+        val short = minOf(targetShort, g.shortSide)
+        val long = if (g.shortSide > 0) short * g.longSide / g.shortSide else 0
+        val resName = when {
+            short >= 1440 -> "QHD"
+            short >= 1080 -> "FHD"
+            short >= 900 -> "HD+"
+            else -> "HD"
+        }
+        val fps = minOf(g.maxHz, listOf(30, 60, 90, 120)[t])
+        recRow(R.drawable.ic_display, "RESOLUÇÃO", "Resolução de tela recomendada", if (long > 0) "${long}x$short ($resName)" else resName)
+        recRow(R.drawable.ic_speed, "ALVO DE FPS", "Taxa de quadros ideal para a tela e o processador", "$fps FPS")
+        recRow(R.drawable.ic_tune, "GRÁFICOS", "Qualidade de textura ideal para estabilidade térmica", listOf("Suave", "Médio", "Alto", "Ultra HDR")[t])
+        recRow(R.drawable.ic_layers, "SOMBRAS", "As sombras são o que mais pesa na GPU", listOf("Desligadas", "Baixas", "Médias", "Altas")[t])
+        recRow(R.drawable.ic_sparkle, "ANTI-SERRILHADO", "Suaviza as bordas dos objetos", listOf("Desligado", "Desligado", "2x", "4x")[t])
+        recRow(R.drawable.ic_cpu, "API DE RENDERIZAÇÃO", "Se o jogo deixar escolher", if (g.vulkan && t >= 2) "Vulkan" else "OpenGL ES")
+        recRow(R.drawable.ic_battery, "MODO DE ENERGIA", "Para manter o desempenho estável", if (t >= 2) "Desempenho" else "Equilibrado")
+    }
+
+    private fun recRow(res: Int, title: String, desc: String, value: String) {
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = surface(26, cSurface, null)
+            setPadding(dp(16), dp(18), dp(16), dp(18))
+        }
+        val iconBox = FrameLayout(ctx).apply {
+            background = GradientDrawable().apply {
+                setColor(alpha(cAccent, 22))
+                cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), alpha(cAccent, 140))
+            }
+        }
+        iconBox.addView(icon(res, cAccent), FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
+        row.addView(iconBox, lp(dp(50), dp(50)))
+        val texts = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), 0, dp(10), 0)
+        }
+        texts.addView(tv(title, 13.5f, cText, monoBold).apply { letterSpacing = 0.08f })
+        texts.addView(tv(desc, 12.5f, cMuted).apply { setPadding(0, dp(3), 0, 0) })
+        row.addView(texts, lp(0, wrap, 1f))
+        row.addView(tv(value, 13.5f, cAccent, monoBold).apply {
+            background = surface(12, Color.parseColor("#15161A"), null)
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+        })
+        gfxBox.addView(row, lp(match, wrap).apply { bottomMargin = dp(12) })
+    }
+
+    private fun runGfxBench() {
+        if (gfxRunning) return
+        gfxRunning = true
+        renderGfx()
+        Thread {
+            val info = try {
+                measureGfx()
+            } catch (e: Throwable) {
+                null
+            }
+            runOnUiThread {
+                gfx = info
+                gfxRunning = false
+                if (subPage == "gfx") renderGfx()
+                if (info == null) toast("Não foi possível analisar o hardware.")
+            }
+        }.start()
+    }
+
+    private fun measureGfx(): GfxInfo {
+        val cores = Runtime.getRuntime().availableProcessors()
+        val am = getSystemService(ActivityManager::class.java)
+        val mi = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(mi)
+        var maxHz = 60
+        var longSide = 0
+        var shortSide = 0
+        try {
+            val d = display
+            if (d != null) {
+                maxHz = d.supportedModes.maxOf { it.refreshRate }.roundToInt()
+                val m = d.mode
+                longSide = max(m.physicalWidth, m.physicalHeight)
+                shortSide = min(m.physicalWidth, m.physicalHeight)
+            }
+        } catch (e: Exception) {
+            // sem dados da tela
+        }
+        val gpu = glRenderer()
+
+        // CPU: todos os núcleos fazendo conta por 1,2 s
+        val counts = LongArray(cores)
+        val end = System.nanoTime() + 1_200_000_000L
+        val threads = (0 until cores).map { i ->
+            Thread {
+                var x = 1.0
+                var c = 0L
+                while (System.nanoTime() < end) {
+                    for (k in 0 until 1000) {
+                        x = Math.sqrt(x * 1.0000001 + 0.5)
+                    }
+                    c++
+                }
+                counts[i] = c + (if (x < 0) 1 else 0)
+            }
+        }
+        threads.forEach { it.start() }
+        threads.forEach { it.join() }
+        val cpuScore = counts.sum() / 1000
+
+        val ramGb = mi.totalMem / 1e9
+        val ramPts = when {
+            ramGb >= 11 -> 25
+            ramGb >= 7.5 -> 21
+            ramGb >= 5.5 -> 15
+            ramGb >= 3.5 -> 9
+            else -> 4
+        }
+        val corePts = when {
+            cores >= 8 -> 15
+            cores >= 6 -> 10
+            else -> 5
+        }
+        val hzPts = when {
+            maxHz >= 120 -> 15
+            maxHz >= 90 -> 11
+            else -> 6
+        }
+        val cpuPts = minOf(30L, cpuScore * 30 / 1000).toInt()
+        val gpuPts = gpuPoints(gpu)
+        val ready = (ramPts + corePts + hzPts + cpuPts + gpuPts).coerceIn(5, 100)
+        val tier = when {
+            ready >= 85 -> 3
+            ready >= 65 -> 2
+            ready >= 45 -> 1
+            else -> 0
+        }
+        val vulkan = try {
+            packageManager.hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_VERSION, 0x401000)
+        } catch (e: Exception) {
+            false
+        }
+        val b = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val temp = (b?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10f
+        return GfxInfo(cores, mi.totalMem, maxHz, longSide, shortSide, gpu, socName(), cpuScore, ready, tier, vulkan, temp)
+    }
+
+    private fun gpuPoints(gpu: String): Int {
+        val g = gpu.lowercase()
+        Regex("adreno[^0-9]*(\\d{3})").find(g)?.let {
+            val n = it.groupValues[1].toInt()
+            return when {
+                n >= 700 -> 15
+                n >= 640 -> 11
+                n >= 600 -> 8
+                else -> 5
+            }
+        }
+        if (g.contains("immortalis") || g.contains("xclipse")) return 15
+        Regex("mali-g(\\d+)").find(g)?.let {
+            val n = it.groupValues[1].toInt()
+            return when {
+                n >= 100 || n >= 77 -> 14
+                n >= 57 -> 9
+                else -> 5
+            }
+        }
+        return 6
+    }
+
+    /** Nome da GPU, lido de um contexto OpenGL temporário. */
+    private fun glRenderer(): String = try {
+        val dpy = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+        val ver = IntArray(2)
+        EGL14.eglInitialize(dpy, ver, 0, ver, 1)
+        val attribs = intArrayOf(
+            EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+            EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT,
+            EGL14.EGL_NONE
+        )
+        val configs = arrayOfNulls<EGLConfig>(1)
+        val num = IntArray(1)
+        EGL14.eglChooseConfig(dpy, attribs, 0, configs, 0, 1, num, 0)
+        val eglCtx = EGL14.eglCreateContext(dpy, configs[0], EGL14.EGL_NO_CONTEXT, intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE), 0)
+        val surf = EGL14.eglCreatePbufferSurface(dpy, configs[0], intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0)
+        EGL14.eglMakeCurrent(dpy, surf, surf, eglCtx)
+        val r = GLES20.glGetString(GLES20.GL_RENDERER) ?: "Desconhecida"
+        EGL14.eglMakeCurrent(dpy, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+        EGL14.eglDestroySurface(dpy, surf)
+        EGL14.eglDestroyContext(dpy, eglCtx)
+        r
+    } catch (e: Throwable) {
+        "Desconhecida"
     }
 
     // =====================================================================
@@ -3143,8 +4130,8 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(28), dp(20), dp(32))
         }
-        col.addView(tv(title, 30f, cText, fontMedium))
-        val sub = tv(subtitle, 14f, cMuted).apply { setPadding(0, dp(4), 0, dp(20)) }
+        col.addView(tv(title.uppercase(), 22f, cText, Typeface.DEFAULT_BOLD).apply { letterSpacing = 0.14f })
+        val sub = tv(subtitle, 14f, cMuted).apply { setPadding(0, dp(6), 0, dp(20)) }
         col.addView(sub)
         val scroll = ScrollView(ctx).apply {
             isFillViewport = true
@@ -3156,8 +4143,8 @@ class MainActivity : Activity() {
 
     private fun card(): LinearLayout = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
-        background = surface(18, cSurface, cBorder)
-        setPadding(dp(16), dp(16), dp(16), dp(16))
+        background = surface(24, cSurface, null)
+        setPadding(dp(18), dp(18), dp(18), dp(18))
         layoutParams = lp(match, wrap)
     }
 
@@ -3185,10 +4172,11 @@ class MainActivity : Activity() {
         gravity = Gravity.CENTER
         background = RippleDrawable(
             ColorStateList.valueOf(Color.argb(40, 0, 0, 0)),
-            surface(12, cText, null),
+            surface(16, cAccent, null),
             null
         )
-        setPadding(dp(12), dp(14), dp(12), dp(14))
+        typeface = Typeface.DEFAULT_BOLD
+        setPadding(dp(12), dp(15), dp(12), dp(15))
         layoutParams = lp(match, wrap).apply { topMargin = dp(16) }
         setOnClickListener { onClick() }
     }
@@ -3287,7 +4275,7 @@ class MainActivity : Activity() {
         fun paint(sel: Int) {
             items.forEachIndexed { i, t ->
                 val on = i == sel
-                t.background = if (on) surface(9, cText, null) else null
+                t.background = if (on) surface(9, cAccent, null) else null
                 t.setTextColor(if (on) cBg else cMuted)
             }
         }

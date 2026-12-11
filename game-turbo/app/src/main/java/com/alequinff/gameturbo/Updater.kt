@@ -4,7 +4,7 @@ import org.json.JSONArray
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** Procura versões novas do Game Turbo nas Releases do GitHub. */
+/** Procura versões novas do Overdrive nas Releases do GitHub. */
 object Updater {
 
     private const val API = "https://api.github.com/repos/Alequinff-beep/Meu-apk/releases?per_page=30"
@@ -36,7 +36,7 @@ object Updater {
                 for (j in 0 until assets.length()) {
                     val a = assets.getJSONObject(j)
                     val n = a.optString("name")
-                    if (n.startsWith("GameTurbo") && n.endsWith(".apk")) {
+                    if ((n.startsWith("GameTurbo") || n.startsWith("Overdrive")) && n.endsWith(".apk")) {
                         url = a.optString("browser_download_url")
                         name = n
                     }

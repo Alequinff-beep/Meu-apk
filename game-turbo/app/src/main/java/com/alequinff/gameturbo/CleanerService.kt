@@ -71,7 +71,7 @@ class CleanerService : AccessibilityService() {
             return enabled.split(':').any { ComponentName.unflattenFromString(it) == me }
         }
 
-        /** Começa uma sequência. [next] é aberto no fim (ex.: o jogo); se nulo, volta ao Game Turbo. */
+        /** Começa uma sequência. [next] é aberto no fim (ex.: o jogo); se nulo, volta ao Overdrive. */
         fun start(steps: List<Step>, estimates: Map<String, Long>, baseFreed: Long, next: Intent?): Boolean {
             val s = instance ?: return false
             if (steps.isEmpty() || s.running) return false
@@ -185,7 +185,7 @@ class CleanerService : AccessibilityService() {
         if (event == null || running) return
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
-        // Janelas do próprio Game Turbo que não são telas (painel flutuante, avisos) não contam
+        // Janelas do próprio Overdrive que não são telas (painel flutuante, avisos) não contam
         if (pkg == packageName && event.className?.toString()?.endsWith("Activity") != true) return
         onForeground(pkg)
     }
