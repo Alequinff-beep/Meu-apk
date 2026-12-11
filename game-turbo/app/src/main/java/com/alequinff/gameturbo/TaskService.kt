@@ -23,6 +23,7 @@ class TaskService : Service() {
         const val PHOTOS = "photos"
         const val FIND = "find"
         const val QUICK = "quick"
+        const val MAX = "max"
 
         /** Começa uma tarefa. Retorna false se já houver outra rodando. */
         fun start(c: Context, task: String): Boolean {
@@ -40,10 +41,11 @@ class TaskService : Service() {
             CLEAN -> "Limpando"
             PHOTOS -> "Otimizando fotos"
             FIND -> "Procurando arquivos"
+            MAX -> "Preparando o Modo Jogo"
             else -> "Otimizando"
         }
 
-        fun tabOf(task: String): Int = if (task == QUICK) 0 else 2
+        fun tabOf(task: String): Int = if (task == QUICK || task == MAX) 0 else 2
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -238,6 +240,34 @@ class TaskService : Service() {
                     else "${extra.size} $what · ${fmt(extra.sumOf { it.size })}. Toque para revisar.",
                     2
                 )
+            }
+
+            MAX -> {
+                update("Apagando arquivos temporários", force = true)
+                var freed = Junk.cleanOwnCache(this)
+                if (Junk.hasFilesAccess() && !Tasks.cancel) {
+                    val includeApks = GameMode.prefs(this).getBoolean("autoApks", true)
+                    val cats = Junk.scan(this) { s -> update(s, force = true) }
+                        .filter { it.autoSafe || (includeApks && it.id == "apks") }
+                    if (!Tasks.cancel) freed += Junk.clean(this, cats)
+                }
+                AutoClean.addFreed(this, freed, "Modo Jogo (otimização máxima)")
+                var started = false
+                if (!Tasks.cancel && Tasks.appVisible && CleanerService.isEnabled(this)) {
+                    update("Medindo o cache dos apps", force = true)
+                    val caches = Junk.appCaches(this).take(30)
+                    update("Escolhendo apps para hibernar", force = true)
+                    val hib = (CleanerService.hibernateSteps(this, null).map { it.pkg to it.label } +
+                        Junk.recentBackgroundApps(this)).distinctBy { it.first }.take(20)
+                    val steps = caches.map { CleanerService.Step(CleanerService.MODE_CACHE, it.pkg, it.label) } +
+                        hib.map { CleanerService.Step(CleanerService.MODE_STOP, it.first, it.second) }
+                    started = steps.isNotEmpty() &&
+                        CleanerService.start(steps, caches.associate { it.pkg to it.cache }, freed, null)
+                }
+                if (!started) {
+                    Tasks.summary = CleanerService.RunResult(0, 0, freed, Tasks.cancel)
+                    Notifs.done(this, "Modo Jogo pronto", "${fmt(freed)} liberados. Bom jogo!", 0)
+                }
             }
 
             QUICK -> {

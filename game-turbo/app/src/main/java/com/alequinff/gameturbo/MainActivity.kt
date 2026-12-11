@@ -480,12 +480,15 @@ class MainActivity : Activity() {
         hero.addView(stats)
         col.addView(hero, lp(match, wrap))
 
+        // Modo Jogo em destaque: otimiza tudo e liga com 1 toque
+        col.addView(gameModeButton(), lp(match, wrap).apply { topMargin = dp(10) })
+
         // Atalhos
         val tiles = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(10), 0, 0)
         }
-        tiles.addView(tile(R.drawable.ic_tile, "AUTO", true) { quickOptimize() }, tileLp())
+        tiles.addView(tile(R.drawable.ic_nav_clean, "LIMPAR", false) { quickOptimize() }, tileLp())
         tiles.addView(tile(R.drawable.ic_moon, "HIBERNAR", false) { hibernateNow(null, null) }, tileLp())
         tiles.addView(tile(R.drawable.ic_hud, "HUD", prefs.getBoolean("hud", false)) { toggleHud() }, tileLp())
         tiles.addView(tile(R.drawable.ic_tune, "GFX", false) { openSub("gfx") }, tileLp())
@@ -1287,7 +1290,7 @@ class MainActivity : Activity() {
         val msg = lines.joinToString("\n") { "• $it" } +
             "\n\nTotal liberado pelo Overdrive: ${fmt(AutoClean.totalFreed(ctx))}"
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle(if (r.cancelled) "Limpeza interrompida" else "Limpeza concluída")
+            .setTitle(if (r.cancelled) "Interrompido" else if (isGameOn()) "Pronto para jogar" else "Limpeza concluída")
             .setMessage(msg)
             .setPositiveButton("OK", null)
             .show()
@@ -4119,6 +4122,116 @@ class MainActivity : Activity() {
         r
     } catch (e: Throwable) {
         "Desconhecida"
+    }
+
+    // =====================================================================
+    // Modo Jogo com otimização máxima
+    // =====================================================================
+
+    private fun gameModeButton(): View {
+        val on = isGameOn()
+        val r = Color.red(cAccent)
+        val g = Color.green(cAccent)
+        val b = Color.blue(cAccent)
+        val light = Color.rgb(minOf(255, r + 25), minOf(255, g + 45), minOf(255, b + 20))
+        val bg: Drawable = if (on) {
+            GradientDrawable().apply {
+                setColor(alpha(cAccent, 28))
+                cornerRadius = dp(22).toFloat()
+                setStroke(dp(2), cAccent)
+            }
+        } else {
+            GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(cAccent, light)).apply {
+                cornerRadius = dp(22).toFloat()
+            }
+        }
+        val btn = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = RippleDrawable(ColorStateList.valueOf(Color.argb(50, 0, 0, 0)), bg, null)
+            setPadding(dp(14), dp(11), dp(16), dp(11))
+            setOnClickListener {
+                if (isGameOn()) {
+                    setGameMode(false, true)
+                    showTab(0)
+                } else {
+                    turboMax()
+                }
+            }
+            setOnLongClickListener {
+                openSub("options")
+                true
+            }
+        }
+        val circle = FrameLayout(ctx).apply { background = oval(if (on) cAccent else Color.argb(40, 0, 0, 0), null) }
+        circle.addView(icon(R.drawable.ic_nav_games, if (on) cBg else cBg), FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
+        btn.addView(circle, lp(dp(42), dp(42)))
+        val texts = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, dp(8), 0)
+        }
+        texts.addView(tv(if (on) "MODO JOGO ATIVO" else "ATIVAR MODO JOGO", 15f, if (on) cAccent else cBg, Typeface.DEFAULT_BOLD).apply {
+            letterSpacing = 0.1f
+        })
+        val mins = (System.currentTimeMillis() - GameMode.startedAt(ctx)) / 60000
+        val sub = if (on) {
+            (if (mins < 1) "Ligado agora" else "Ligado há $mins min") + " · toque para desligar"
+        } else {
+            "Otimiza o celular ao máximo com 1 toque"
+        }
+        texts.addView(tv(sub, 11.5f, if (on) cMuted else Color.argb(200, 11, 11, 13)).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        })
+        btn.addView(texts, lp(0, wrap, 1f))
+        btn.addView(tv(if (on) "ON" else "›", if (on) 13f else 26f, if (on) cAccent else cBg, Typeface.DEFAULT_BOLD))
+        return btn
+    }
+
+    /** Um toque: liga o Não Perturbe e otimiza tudo (arquivos, cache dos apps, apps em segundo plano). */
+    private fun turboMax() {
+        if (Tasks.running != null) {
+            toast("Espere a tarefa atual terminar.")
+            return
+        }
+        if (!prefs.getBoolean("maxIntroSeen", false)) {
+            val missing = mutableListOf<String>()
+            if (!GameMode.hasAccess(ctx)) missing.add("Não Perturbe")
+            if (!CleanerService.isEnabled(ctx)) missing.add("Assistente de limpeza")
+            if (!Junk.hasUsageAccess(ctx)) missing.add("Acesso ao uso")
+            if (!Junk.hasFilesAccess()) missing.add("Todos os arquivos")
+            val msg = "Com um toque o Overdrive:\n" +
+                "• Liga o Não Perturbe\n" +
+                "• Apaga arquivos temporários, miniaturas e restos\n" +
+                "• Limpa o cache dos apps\n" +
+                "• Hiberna os apps abertos em segundo plano (menos WhatsApp, Telegram, Discord e apps de música)\n" +
+                "• Limpa a área de transferência\n\n" +
+                (if (missing.isEmpty()) "Tudo pronto para funcionar no máximo."
+                else "Para otimizar no máximo, libere: ${missing.joinToString(", ")}. Sem isso ele faz só o que der.")
+            AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Modo Jogo")
+                .setMessage(msg)
+                .setPositiveButton("Ativar") { _, _ ->
+                    prefs.edit().putBoolean("maxIntroSeen", true).apply()
+                    turboMax()
+                }
+                .setNeutralButton(if (missing.isEmpty()) null else "Liberar") { _, _ ->
+                    prefs.edit().putBoolean("maxIntroSeen", true).apply()
+                    showTab(2)
+                }
+                .setNegativeButton("Agora não", null)
+                .show()
+            return
+        }
+        if (!GameMode.hasAccess(ctx)) {
+            setGameMode(true, true)
+            return
+        }
+        clearClipboard()
+        setGameMode(true, false)
+        ensureNotifPermission()
+        if (TaskService.start(ctx, TaskService.MAX)) toast("Modo Jogo ligado. Otimizando tudo…")
+        showTab(0)
     }
 
     // =====================================================================

@@ -1,5 +1,10 @@
 # Histórico de versões
 
+## v1.7.0: Modo Jogo com otimização máxima em 1 toque
+- Botão Modo Jogo em destaque no Painel
+- Otimização máxima automática: arquivos, cache dos apps, hibernação dos apps recentes e área de transferência
+- Atalho AUTO virou LIMPAR
+
 ## v1.6.1: Painel numa tela só
 - Painel sem rolagem
 - Modo Jogo, temperatura e dispositivo movidos para Opções (engrenagem)

@@ -16,6 +16,7 @@ import android.net.Uri
 import android.os.Environment
 import android.os.StatFs
 import android.provider.MediaStore
+import android.provider.Settings
 import android.os.Process
 import android.os.storage.StorageManager
 import java.io.File
@@ -485,5 +486,46 @@ object Junk {
             }
         }
         return out
+    }
+
+    /** Apps que nunca são hibernados automaticamente (mensagens, voz e música). */
+    private val keepAlive = setOf(
+        "com.whatsapp", "com.whatsapp.w4b", "org.telegram.messenger", "com.discord",
+        "com.spotify.music", "com.google.android.apps.youtube.music", "com.deezer.android.app",
+        "com.amazon.mp3", "com.instagram.android.lite"
+    )
+
+    /** Apps (não jogos) usados nos últimos 3 dias que ainda podem estar rodando em segundo plano. */
+    @Suppress("DEPRECATION")
+    fun recentBackgroundApps(c: Context, max: Int = 15): List<Pair<String, String>> {
+        if (!hasUsageAccess(c)) return emptyList()
+        val pm = c.packageManager
+        val day = 24L * 3600 * 1000
+        val now = System.currentTimeMillis()
+        val usage = usageMap(c.getSystemService(UsageStatsManager::class.java), now - 3L * day, now)
+        val ime = (Settings.Secure.getString(c.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD) ?: "").substringBefore('/')
+        val home = try {
+            pm.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)?.activityInfo?.packageName ?: ""
+        } catch (e: Exception) {
+            ""
+        }
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        return pm.queryIntentActivities(intent, 0)
+            .map { it.activityInfo.applicationInfo }
+            .distinctBy { it.packageName }
+            .filter { ai ->
+                val system = (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                val updated = (ai.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+                val pkg = ai.packageName
+                pkg != c.packageName && (!system || updated) && pkg !in keepAlive && pkg != ime && pkg != home &&
+                    !GameMode.isGame(c, pkg)
+            }
+            .mapNotNull { ai ->
+                val last = usage[ai.packageName]?.lastTimeUsed ?: 0L
+                if (last <= 0L) null else Triple(ai.packageName, ai.loadLabel(pm).toString(), last)
+            }
+            .sortedByDescending { it.third }
+            .take(max)
+            .map { it.first to it.second }
     }
 }
