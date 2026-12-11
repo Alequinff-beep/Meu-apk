@@ -1,17 +1,12 @@
-## Overdrive v1.7.0: Modo Jogo com otimização máxima em 1 toque
+## Overdrive v1.7.1: roxo e Assistente consertado na Xiaomi, Redmi e Poco
 
 Se você já tem uma versão anterior, o próprio app avisa e instala esta. Também dá para baixar o APK abaixo.
 
 ### Novidades
-- **Botão Modo Jogo em destaque no Painel.** Um toque e o Overdrive:
-  - liga o Não Perturbe
-  - apaga arquivos temporários, miniaturas, pastas vazias e instaladores já usados
-  - limpa o cache dos apps (com o Assistente)
-  - hiberna os apps que você usou recentemente e que ficam rodando em segundo plano, menos WhatsApp, Telegram, Discord e apps de música
-  - limpa a área de transferência
-- Quando o modo está ligado, o botão mostra há quanto tempo ele está ativo. Toque para desligar ou segure para abrir as opções
-- O atalho AUTO virou **LIMPAR** (limpeza rápida sem ligar o Modo Jogo)
-
-Para a otimização funcionar no máximo, libere o Não Perturbe, o Assistente de limpeza, o acesso ao uso e o acesso a todos os arquivos. O app avisa o que falta na primeira vez.
+- **Novo visual em roxo** como cor padrão, com a opção Lavanda. Laranja, azul, verde, rosa e ciano continuam em Ajustes › Aparência
+- **Assistente na HyperOS (Xiaomi, Redmi, Poco):** quando o Assistente está ativado mas o sistema não deixa ele rodar, o app explica o que fazer e abre direto as telas de Início automático, Bateria e Acessibilidade
+- **Limpeza de cache no jeito da Xiaomi:** o Assistente agora sabe usar o botão "Limpar dados" › "Limpar cache" da HyperOS
+- Uma limpeza travada não bloqueia mais as próximas
+- O Relatório do Assistente agora mostra se ele está ativado, se está rodando e quando iniciou pela última vez
 
 Sem anúncios e sem coleta de dados.

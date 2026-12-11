@@ -104,7 +104,7 @@ class MainActivity : Activity() {
     private val cText = Color.parseColor("#F4F4F5")
     private val cMuted = Color.parseColor("#8B8B94")
     private val cFaint = Color.parseColor("#5A5A64")
-    private var cAccent = Color.parseColor("#F28C28")
+    private var cAccent = Color.parseColor("#8B5CF6")
     private val cGood = Color.parseColor("#4ADE80")
     private val cWarn = Color.parseColor("#FBBF24")
     private val cBad = Color.parseColor("#F87171")
@@ -1471,8 +1471,12 @@ class MainActivity : Activity() {
             if (next == null) showAssistantSetup()
             return false
         }
+        if (!CleanerService.isRunning()) {
+            if (next == null) showAssistantNotRunning()
+            return false
+        }
         val ok = CleanerService.start(steps, emptyMap(), 0L, next)
-        if (!ok && next == null) toast("O Assistente ainda está iniciando. Tente de novo em instantes.")
+        if (!ok && next == null) toast("O Assistente já está trabalhando. Espere terminar.")
         return ok
     }
 
@@ -1906,7 +1910,7 @@ class MainActivity : Activity() {
         col.addView(section("Aparência"))
         col.addView(card().apply {
             addView(tv("Cor de destaque", 15f, cText))
-            addView(tv(GameMode.ACCENT_NAMES.getOrElse(prefs.getInt("accent", 0)) { "Lilás" }, 12.5f, cMuted).apply {
+            addView(tv(GameMode.ACCENT_NAMES.getOrElse(GameMode.ACCENTS.indexOf(GameMode.accentHex(ctx))) { "Roxo" }, 12.5f, cMuted).apply {
                 setPadding(0, dp(2), 0, 0)
             })
             addView(accentPicker())
@@ -2411,17 +2415,26 @@ class MainActivity : Activity() {
         } catch (e: Exception) {
             "Overdrive"
         }
+        if (!CleanerService.isRunning()) {
+            showAssistantNotRunning()
+            return
+        }
         val ok = CleanerService.start(
             listOf(CleanerService.Step(CleanerService.MODE_CACHE, packageName, label)),
             emptyMap(), 0L, null
         )
-        if (!ok) toast("O Assistente ainda está iniciando. Tente de novo em instantes.")
+        if (!ok) toast("O Assistente já está trabalhando. Espere terminar.")
     }
 
     private fun showAssistantReport() {
         val log = prefs.getString("a11yLog", "") ?: ""
+        val connectedAt = prefs.getLong("a11yConnectedAt", 0L)
+        val df = java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.getDefault())
         val header = "Aparelho: ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} · " +
-            "Overdrive ${appVersion()}\n\n"
+            "Overdrive ${appVersion()}\n" +
+            "Assistente: ${if (CleanerService.isEnabled(ctx)) "ativado" else "desativado"} · " +
+            "${if (CleanerService.isRunning()) "rodando" else "parado"} · último início: " +
+            "${if (connectedAt > 0) df.format(java.util.Date(connectedAt)) else "nunca"}\n\n"
         val body = if (log.isBlank()) "Nenhuma falha registrada. O Assistente funcionou em todas as telas até agora." else log
         val full = header + body
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
@@ -2602,7 +2615,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(12), 0, dp(4))
         }
-        val current = prefs.getInt("accent", 0)
+        val current = GameMode.ACCENTS.indexOf(GameMode.accentHex(ctx))
         GameMode.ACCENTS.forEachIndexed { i, hex ->
             val color = Color.parseColor(hex)
             val dot = View(ctx).apply {
@@ -2614,12 +2627,13 @@ class MainActivity : Activity() {
                 contentDescription = GameMode.ACCENT_NAMES[i]
                 setOnClickListener {
                     if (i != current) {
-                        prefs.edit().putInt("accent", i).apply()
+                        prefs.edit().putString("accentHex", hex).apply()
+                        TurboWidget.refreshAll(ctx)
                         recreate()
                     }
                 }
             }
-            row.addView(dot, lp(dp(34), dp(34)).apply { marginEnd = dp(12) })
+            row.addView(dot, lp(dp(32), dp(32)).apply { marginEnd = dp(10) })
         }
         return row
     }
@@ -2845,7 +2859,11 @@ class MainActivity : Activity() {
         }
         appSelectMode = false
         appSelected.clear()
-        if (!CleanerService.start(steps, est, 0L, null)) toast("O Assistente ainda está iniciando. Tente de novo em instantes.")
+        if (!CleanerService.isRunning()) {
+            showAssistantNotRunning()
+            return
+        }
+        if (!CleanerService.start(steps, est, 0L, null)) toast("O Assistente já está trabalhando. Espere terminar.")
     }
 
     private fun uninstallMany(pkgs: List<String>) {
@@ -4232,6 +4250,55 @@ class MainActivity : Activity() {
         ensureNotifPermission()
         if (TaskService.start(ctx, TaskService.MAX)) toast("Modo Jogo ligado. Otimizando tudo…")
         showTab(0)
+    }
+
+    /** Ativado na Acessibilidade, mas o sistema não deixou rodar (comum em Xiaomi, Redmi e Poco). */
+    private fun showAssistantNotRunning() {
+        val brand = Build.MANUFACTURER.lowercase()
+        val xiaomi = brand.contains("xiaomi") || brand.contains("redmi") || brand.contains("poco")
+        val msg = if (xiaomi) {
+            "O Assistente está ativado, mas a HyperOS não deixou ele iniciar.\n\n" +
+                "Para resolver:\n" +
+                "1. Toque em Início automático e ative o Overdrive\n" +
+                "2. Toque em Bateria e escolha Sem restrições\n" +
+                "3. Toque em Acessibilidade, desligue e ligue de novo o Assistente do Overdrive\n\n" +
+                "Depois disso ele continua funcionando mesmo com o app fechado."
+        } else {
+            "O Assistente está ativado, mas o sistema não deixou ele iniciar.\n\n" +
+                "Para resolver:\n" +
+                "1. Toque em Bateria e escolha Sem restrições (ou desative a otimização)\n" +
+                "2. Toque em Acessibilidade, desligue e ligue de novo o Assistente do Overdrive"
+        }
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("O Assistente não está rodando")
+            .setMessage(msg)
+            .setPositiveButton("Acessibilidade") { _, _ -> openIntents(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+            .setNeutralButton("Bateria") { _, _ -> openBatteryExemption() }
+            .setNegativeButton(if (xiaomi) "Início automático" else "Fechar") { _, _ ->
+                if (xiaomi) openAutostart()
+            }
+            .show()
+    }
+
+    private fun openAutostart() {
+        val miui = Intent().setClassName(
+            "com.miui.securitycenter",
+            "com.miui.permcenter.autostart.AutoStartManagementActivity"
+        )
+        openIntents(miui, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+    }
+
+    @android.annotation.SuppressLint("BatteryLife")
+    private fun openBatteryExemption() {
+        val pm = getSystemService(PowerManager::class.java)
+        if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+            openIntents(
+                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")),
+                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+            )
+        } else {
+            openIntents(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        }
     }
 
     // =====================================================================

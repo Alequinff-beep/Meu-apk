@@ -1,5 +1,11 @@
 # Histórico de versões
 
+## v1.7.1: roxo e Assistente consertado na Xiaomi, Redmi e Poco
+- Roxo como cor padrão (e opção Lavanda)
+- Aviso e atalhos quando o Assistente está ativado mas parado (Início automático, Bateria, Acessibilidade)
+- Caminho "Limpar dados › Limpar cache" da HyperOS
+- Destrava sequências presas e relatório com o estado do Assistente
+
 ## v1.7.0: Modo Jogo com otimização máxima em 1 toque
 - Botão Modo Jogo em destaque no Painel
 - Otimização máxima automática: arquivos, cache dos apps, hibernação dos apps recentes e área de transferência

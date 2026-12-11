@@ -63,6 +63,13 @@ class CleanerService : AccessibilityService() {
             "Force stop", "Forzar detención", "Forzar cierre"
         )
         private val CONFIRM = listOf("OK", "Ok", "Sim", "Confirmar", "Aceitar")
+        private val MIUI_CLEAR = listOf("Limpar dados", "Clear data", "Borrar datos")
+        private val isXiaomi = android.os.Build.MANUFACTURER.lowercase().let {
+            it.contains("xiaomi") || it.contains("redmi") || it.contains("poco")
+        }
+
+        /** Ativado na Acessibilidade e de fato rodando agora. */
+        fun isRunning(): Boolean = instance != null
 
         fun isEnabled(c: Context): Boolean {
             val enabled = Settings.Secure.getString(c.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
@@ -74,7 +81,12 @@ class CleanerService : AccessibilityService() {
         /** Começa uma sequência. [next] é aberto no fim (ex.: o jogo); se nulo, volta ao Overdrive. */
         fun start(steps: List<Step>, estimates: Map<String, Long>, baseFreed: Long, next: Intent?): Boolean {
             val s = instance ?: return false
-            if (steps.isEmpty() || s.running) return false
+            if (steps.isEmpty()) return false
+            if (s.running) {
+                // Uma sequência travada há mais de 3 minutos não pode bloquear as próximas
+                if (System.currentTimeMillis() - s.runStarted < 180_000) return false
+                s.handler.post { s.finishRun(true) }
+            }
             s.handler.post { s.begin(steps, estimates, baseFreed, next) }
             return true
         }
@@ -102,6 +114,7 @@ class CleanerService : AccessibilityService() {
     val handler = Handler(Looper.getMainLooper())
 
     private var running = false
+    private var runStarted = 0L
     private var steps: List<Step> = emptyList()
     private var estimates: Map<String, Long> = emptyMap()
     private var baseFreed = 0L
@@ -138,6 +151,7 @@ class CleanerService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        GameMode.prefs(this).edit().putLong("a11yConnectedAt", System.currentTimeMillis()).apply()
         handler.post(tempWatch)
     }
 
@@ -271,6 +285,7 @@ class CleanerService : AccessibilityService() {
         okStop = 0
         freed = 0L
         running = true
+        runStarted = System.currentTimeMillis()
         hideHud()
         showOverlay()
         openCurrent()
@@ -330,7 +345,19 @@ class CleanerService : AccessibilityService() {
                 0 -> {
                     if (!pageIsFor(root, s) && elapsed < 2500) return
                     val n = findExact(root, STORAGE)
-                    if (n != null && click(n)) nextPhase(1) else maybeScroll(root, elapsed)
+                    if (n != null && click(n)) {
+                        nextPhase(1)
+                        return
+                    }
+                    // Xiaomi, Redmi e Poco: o botão "Limpar dados" abre uma escolha com "Limpar cache"
+                    if (isXiaomi) {
+                        val m = findExact(root, MIUI_CLEAR)
+                        if (m != null && click(m)) {
+                            nextPhase(1)
+                            return
+                        }
+                    }
+                    maybeScroll(root, elapsed)
                 }
                 1 -> {
                     val n = findExact(root, CLEAR_CACHE)
@@ -385,7 +412,7 @@ class CleanerService : AccessibilityService() {
         }
     }
 
-    private fun finishRun(cancelled: Boolean) {
+    fun finishRun(cancelled: Boolean) {
         running = false
         handler.removeCallbacks(tick)
         hideOverlay()

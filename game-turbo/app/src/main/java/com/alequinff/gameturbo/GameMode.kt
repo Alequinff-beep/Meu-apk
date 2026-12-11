@@ -97,11 +97,16 @@ object GameMode {
     // Cor de destaque
     // ------------------------------------------------------------------
 
-    val ACCENTS = listOf("#F28C28", "#9B87F5", "#60A5FA", "#4ADE80", "#F472B6", "#22D3EE")
-    val ACCENT_NAMES = listOf("Laranja", "Lilás", "Azul", "Verde", "Rosa", "Ciano")
+    val ACCENTS = listOf("#8B5CF6", "#C084FC", "#F28C28", "#60A5FA", "#4ADE80", "#F472B6", "#22D3EE")
+    val ACCENT_NAMES = listOf("Roxo", "Lavanda", "Laranja", "Azul", "Verde", "Rosa", "Ciano")
 
-    fun accent(c: Context): Int =
-        Color.parseColor(ACCENTS.getOrElse(prefs(c).getInt("accent", 0)) { ACCENTS[0] })
+    fun accentHex(c: Context): String = prefs(c).getString("accentHex", null) ?: ACCENTS[0]
+
+    fun accent(c: Context): Int = try {
+        Color.parseColor(accentHex(c))
+    } catch (e: Exception) {
+        Color.parseColor(ACCENTS[0])
+    }
 
     // ------------------------------------------------------------------
     // Jogos e perfis
