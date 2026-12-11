@@ -4,6 +4,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -66,11 +67,12 @@ class TaskService : Service() {
         val busy = Tasks.running
         val shown = busy ?: action ?: ""
         try {
-            startForeground(
-                Notifs.ID_PROGRESS,
-                Notifs.progress(this, titleOf(shown), if (busy != null) Tasks.status else "Preparando…", 0, 0, tabOf(shown)),
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            )
+            val n = Notifs.progress(this, titleOf(shown), if (busy != null) Tasks.status else "Preparando…", 0, 0, tabOf(shown))
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(Notifs.ID_PROGRESS, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(Notifs.ID_PROGRESS, n)
+            }
         } catch (e: Exception) {
             stopSelf()
             return START_NOT_STICKY
@@ -201,7 +203,7 @@ class TaskService : Service() {
                 val aud = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
                 val all = listOf(img, vid, aud)
                 val size = MediaStore.MediaColumns.SIZE
-                val path = MediaStore.MediaColumns.RELATIVE_PATH
+                val path = Media.pathColumn()
                 val photoProgress: (Int, Int) -> Unit = { i, n -> update("Analisando foto $i de $n", i, n) }
                 val cancelled: () -> Boolean = { Tasks.cancel }
                 val result: List<MediaFile> = when (mode) {

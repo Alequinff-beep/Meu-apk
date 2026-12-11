@@ -13,6 +13,7 @@ import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.provider.MediaStore
@@ -70,11 +71,19 @@ object Junk {
     /** Pastas de mídia que nunca entram como "resto", mesmo se o app não for encontrado. */
     private val neverResidual = setOf("com.whatsapp", "com.whatsapp.w4b", "org.telegram.messenger")
 
-    fun hasFilesAccess(): Boolean = Environment.isExternalStorageManager()
+    /** Android 11+: "Acesso a todos os arquivos". Android 9 e 10: permissão de gravar no armazenamento. */
+    fun hasFilesAccess(): Boolean =
+        if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
+        else Environment.getExternalStorageDirectory().canWrite()
 
     fun hasUsageAccess(c: Context): Boolean {
         val ops = c.getSystemService(AppOpsManager::class.java)
-        val mode = ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), c.packageName)
+        @Suppress("DEPRECATION")
+        val mode = if (Build.VERSION.SDK_INT >= 29) {
+            ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), c.packageName)
+        } else {
+            ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), c.packageName)
+        }
         return if (mode == AppOpsManager.MODE_DEFAULT) {
             c.checkSelfPermission("android.permission.PACKAGE_USAGE_STATS") == PackageManager.PERMISSION_GRANTED
         } else {

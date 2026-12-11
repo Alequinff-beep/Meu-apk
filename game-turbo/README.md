@@ -27,4 +27,4 @@ App Android (Kotlin, sem bibliotecas externas) para deixar o celular pronto pra 
 
 ## Como baixar
 
-A cada push na branch `game-turbo`, o GitHub Actions compila o APK e publica em **Releases**. Ele funciona no Android 11 ou mais novo.
+A cada push na branch `game-turbo`, o GitHub Actions compila o APK e publica em **Releases**. Ele funciona no Android 9 ou mais novo.

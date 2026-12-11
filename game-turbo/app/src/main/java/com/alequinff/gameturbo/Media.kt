@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.ExifInterface
 import android.net.Uri
+import android.os.Build
 import android.provider.BaseColumns
 import android.provider.MediaStore
 import android.util.Size
@@ -33,13 +34,47 @@ class Media(private val c: Context) {
 
     private val contentResolver: ContentResolver get() = c.contentResolver
 
+    companion object {
+        /** Coluna com a pasta do arquivo: RELATIVE_PATH no Android 10+, caminho completo antes. */
+        @Suppress("DEPRECATION")
+        fun pathColumn(): String =
+            if (Build.VERSION.SDK_INT >= 29) MediaStore.MediaColumns.RELATIVE_PATH else MediaStore.MediaColumns.DATA
+    }
+
+    /** No Android 9 o valor é o caminho completo: mostra só a pasta, como nas versões novas. */
+    private fun folderOf(v: String): String {
+        if (Build.VERSION.SDK_INT >= 29) return v
+        val root = android.os.Environment.getExternalStorageDirectory().absolutePath
+        return v.removePrefix(root).trimStart('/').substringBeforeLast('/', "") + "/"
+    }
+
+    /** Miniatura de uma foto ou vídeo, em qualquer versão do Android. */
+    fun thumbnail(uri: Uri, size: Int): Bitmap? = try {
+        if (Build.VERSION.SDK_INT >= 29) {
+            contentResolver.loadThumbnail(uri, Size(size, size), null)
+        } else {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            if (bounds.outWidth <= 0) {
+                null
+            } else {
+                var sample = 1
+                while (max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= size) sample *= 2
+                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+            }
+        }
+    } catch (e: Throwable) {
+        null
+    }
+
     fun queryMedia(collections: List<Uri>, selection: String, args: Array<String>): List<MediaFile> {
         val out = mutableListOf<MediaFile>()
         val projection = arrayOf(
             BaseColumns._ID,
             MediaStore.MediaColumns.DISPLAY_NAME,
             MediaStore.MediaColumns.SIZE,
-            MediaStore.MediaColumns.RELATIVE_PATH,
+            pathColumn(),
             MediaStore.MediaColumns.DATE_ADDED
         )
         for (base in collections) {
@@ -48,7 +83,7 @@ class Media(private val c: Context) {
                     val iId = c.getColumnIndexOrThrow(BaseColumns._ID)
                     val iName = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
                     val iSize = c.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
-                    val iPath = c.getColumnIndexOrThrow(MediaStore.MediaColumns.RELATIVE_PATH)
+                    val iPath = c.getColumnIndexOrThrow(pathColumn())
                     val iDate = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_ADDED)
                     while (c.moveToNext()) {
                         out.add(
@@ -56,7 +91,7 @@ class Media(private val c: Context) {
                                 ContentUris.withAppendedId(base, c.getLong(iId)),
                                 c.getString(iName) ?: "sem nome",
                                 c.getLong(iSize),
-                                c.getString(iPath) ?: "",
+                                folderOf(c.getString(iPath) ?: ""),
                                 c.getLong(iDate)
                             )
                         )
@@ -193,7 +228,7 @@ class Media(private val c: Context) {
 
     /** Brilho, nitidez e impressão visual (dHash) a partir da miniatura. */
     fun photoStats(uri: Uri): PhotoStats? = try {
-        val thumb = contentResolver.loadThumbnail(uri, Size(256, 256), null)
+        val thumb = thumbnail(uri, 256) ?: return null
         val n = 128
         val small = Bitmap.createScaledBitmap(thumb, n, n, true)
         val px = IntArray(n * n)
