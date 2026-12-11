@@ -228,7 +228,7 @@ class Media(private val c: Context) {
 
     /** Brilho, nitidez e impressão visual (dHash) a partir da miniatura. */
     fun photoStats(uri: Uri): PhotoStats? = try {
-        val thumb = thumbnail(uri, 256) ?: return null
+        val thumb = thumbnail(uri, 256) ?: throw IllegalStateException("sem miniatura")
         val n = 128
         val small = Bitmap.createScaledBitmap(thumb, n, n, true)
         val px = IntArray(n * n)
