@@ -129,7 +129,7 @@ class MainActivity : Activity() {
     private var onboardingStep = -1
     private var downloadId = -1L
     private val navIcons = mutableListOf<ImageView>()
-    private val navLabels = mutableListOf<TextView>()
+    private val navItems = mutableListOf<View>()
     private val navTabs = mutableListOf<Int>()
 
     // Apps
@@ -268,11 +268,12 @@ class MainActivity : Activity() {
         root.addView(content, lp(match, 0, 1f))
         root.addView(buildTaskBanner(), lp(match, wrap))
         bottomBar = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        bottomBar.addView(View(ctx).apply { setBackgroundColor(cBorder) }, lp(match, 1))
 
         val nav = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(8), dp(6), dp(8), dp(6))
+            gravity = Gravity.CENTER_VERTICAL
+            background = surface(26, Color.parseColor("#16171B"), cBorder)
+            setPadding(dp(6), dp(6), dp(6), dp(6))
         }
         val defs = listOf(
             Triple("Painel", R.drawable.ic_nav_dash, 0),
@@ -282,23 +283,23 @@ class MainActivity : Activity() {
             Triple("Ajustes", R.drawable.ic_nav_tools, 3)
         )
         defs.forEach { (name, icon, i) ->
-            val item = LinearLayout(ctx).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                setPadding(0, dp(8), 0, dp(8))
-                background = ripple(12)
+            val item = FrameLayout(ctx).apply {
+                contentDescription = name
                 setOnClickListener { showTab(i) }
             }
             val iv = ImageView(ctx).apply { setImageResource(icon) }
-            item.addView(iv, lp(dp(22), dp(22)))
-            val t = tv(name, 11f, cFaint, fontMedium).apply { setPadding(0, dp(4), 0, 0) }
-            item.addView(t)
+            item.addView(iv, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
             navIcons.add(iv)
-            navLabels.add(t)
+            navItems.add(item)
             navTabs.add(i)
-            nav.addView(item, lp(0, wrap, 1f))
+            nav.addView(item, lp(0, dp(46), 1f).apply {
+                marginStart = dp(3)
+                marginEnd = dp(3)
+            })
         }
-        bottomBar.addView(nav, lp(match, wrap))
+        bottomBar.addView(nav, lp(match, wrap).apply {
+            setMargins(dp(14), dp(4), dp(14), dp(10))
+        })
         root.addView(bottomBar, lp(match, wrap))
 
         setContentView(root)
@@ -347,6 +348,8 @@ class MainActivity : Activity() {
         if (currentTab == 0 && subPage == null) {
             startRefresh()
             startNetLoop()
+        } else if (subPage == "options") {
+            startRefresh()
         }
         Tasks.appVisible = true
         Tasks.addListener(taskListener)
@@ -382,7 +385,11 @@ class MainActivity : Activity() {
         navIcons.forEachIndexed { j, iv ->
             val c = if (navTabs[j] == i) cAccent else cFaint
             iv.imageTintList = ColorStateList.valueOf(c)
-            navLabels[j].setTextColor(c)
+            navItems[j].background = if (navTabs[j] == i) {
+                RippleDrawable(ColorStateList.valueOf(alpha(cAccent, 60)), surface(18, alpha(cAccent, 34), null), null)
+            } else {
+                ripple(18)
+            }
         }
         handler.removeCallbacks(refresher)
         content.removeAllViews()
@@ -413,74 +420,74 @@ class MainActivity : Activity() {
     private fun buildDashboard(): View {
         val col = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(18), dp(16), dp(28))
-        }
-        val scroll = ScrollView(ctx).apply {
-            isFillViewport = true
-            isVerticalScrollBarEnabled = false
-            addView(col)
+            setPadding(dp(14), dp(12), dp(14), dp(6))
         }
 
         val upd = savedRelease()
         if (upd != null) {
-            col.addView(card().apply {
-                background = surface(24, alpha(cAccent, 28), alpha(cAccent, 110))
-                addView(tv("Atualização disponível", 16f, cText, fontMedium))
-                addView(tv("A versão ${upd.version} está pronta para instalar.", 13f, cMuted).apply {
-                    setPadding(0, dp(2), 0, 0)
-                })
-                addView(primaryButton("Ver novidades e atualizar") { showUpdateDialog(upd) })
-            })
-            col.addView(space(14))
+            col.addView(LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = surface(16, alpha(cAccent, 30), alpha(cAccent, 120))
+                setPadding(dp(14), dp(9), dp(10), dp(9))
+                addView(tv("Versão ${upd.version} disponível", 13f, cText, fontMedium), lp(0, wrap, 1f))
+                addView(tv("ATUALIZAR", 12f, cAccent, Typeface.DEFAULT_BOLD).apply { setPadding(dp(8), dp(2), dp(4), dp(2)) })
+                setOnClickListener { showUpdateDialog(upd) }
+            }, lp(match, wrap).apply { bottomMargin = dp(10) })
         }
 
         // Painel de controle
         val hero = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            background = surface(30, cSurface, null)
-            setPadding(dp(14), dp(20), dp(14), dp(20))
+            background = surface(28, cSurface, null)
+            setPadding(dp(14), dp(14), dp(14), dp(14))
         }
         val head = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        head.addView(View(ctx), lp(dp(28), 1))
-        head.addView(tv("PAINEL DE CONTROLE", 16f, cText, Typeface.DEFAULT_BOLD).apply {
+        head.addView(View(ctx), lp(dp(26), 1))
+        head.addView(tv("PAINEL DE CONTROLE", 15f, cText, Typeface.DEFAULT_BOLD).apply {
             letterSpacing = 0.2f
             gravity = Gravity.CENTER
             maxLines = 1
         }, lp(0, wrap, 1f))
-        head.addView(icon(R.drawable.ic_settings, cAccent).apply { setOnClickListener { showTab(3) } }, lp(dp(28), dp(28)))
+        head.addView(icon(R.drawable.ic_settings, cAccent).apply {
+            contentDescription = "Opções"
+            setOnClickListener { openSub("options") }
+        }, lp(dp(26), dp(26)))
         hero.addView(head)
         val stats = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(18), 0, 0)
+            setPadding(0, dp(10), 0, 0)
         }
-        dashPing = tv("--", 19f, cText, Typeface.DEFAULT_BOLD)
+        dashPing = tv("--", 18f, cText, Typeface.DEFAULT_BOLD)
         stats.addView(statBubble(R.drawable.ic_speed, dashPing, "PING"), lp(0, wrap, 1f))
         val mid = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
         }
         gauge = GaugeView(ctx).apply { track = cTrack }
-        mid.addView(gauge, lp(dp(148), dp(148)))
-        mid.addView(tv("MEMÓRIA", 13f, cMuted, Typeface.DEFAULT_BOLD).apply {
+        mid.addView(gauge, lp(dp(124), dp(124)))
+        mid.addView(tv("MEMÓRIA", 12f, cMuted, Typeface.DEFAULT_BOLD).apply {
             letterSpacing = 0.2f
-            setPadding(0, dp(6), 0, 0)
+            setPadding(0, dp(2), 0, 0)
         })
         stats.addView(mid, lp(wrap, wrap))
-        dashTemp = tv("--", 19f, cText, Typeface.DEFAULT_BOLD)
+        dashTemp = tv("--", 18f, cText, Typeface.DEFAULT_BOLD)
         stats.addView(statBubble(R.drawable.ic_flame, dashTemp, "TEMP"), lp(0, wrap, 1f))
         hero.addView(stats)
         col.addView(hero, lp(match, wrap))
 
         // Atalhos
-        col.addView(space(14))
-        val tiles = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+        val tiles = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(10), 0, 0)
+        }
         tiles.addView(tile(R.drawable.ic_tile, "AUTO", true) { quickOptimize() }, tileLp())
         tiles.addView(tile(R.drawable.ic_moon, "HIBERNAR", false) { hibernateNow(null, null) }, tileLp())
-        tiles.addView(tile(R.drawable.ic_hud, "HUD DE\nJOGO", prefs.getBoolean("hud", false)) { toggleHud() }, tileLp())
+        tiles.addView(tile(R.drawable.ic_hud, "HUD", prefs.getBoolean("hud", false)) { toggleHud() }, tileLp())
         tiles.addView(tile(R.drawable.ic_tune, "GFX", false) { openSub("gfx") }, tileLp())
         tiles.addView(tile(R.drawable.ic_analytics, "ANÁLISE", false) {
             showTab(2)
@@ -489,42 +496,39 @@ class MainActivity : Activity() {
         col.addView(tiles)
 
         // Redes
-        col.addView(space(10))
         val nets = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
         val w = netCard(R.drawable.ic_wifi, "Wi-Fi")
         val m = netCard(R.drawable.ic_signal, "Móvel")
         wifiViews = w
         cellViews = m
-        nets.addView(w.root, lp(0, wrap, 1f).apply { marginEnd = dp(6) })
-        nets.addView(m.root, lp(0, wrap, 1f).apply { marginStart = dp(6) })
+        nets.addView(w.root, lp(0, wrap, 1f).apply { marginEnd = dp(5) })
+        nets.addView(m.root, lp(0, wrap, 1f).apply { marginStart = dp(5) })
         col.addView(nets)
 
-        // Lançador de jogos
-        col.addView(space(8))
+        // Lançador de jogos: ocupa o espaço que sobrar
         val launcher = FrameLayout(ctx)
         val lcard = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            background = surface(30, cSurface, null)
-            setPadding(dp(10), dp(38), dp(10), dp(18))
+            gravity = Gravity.CENTER
+            background = surface(28, cSurface, null)
+            setPadding(dp(8), dp(22), dp(8), dp(6))
         }
         launcherGrid = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         lcard.addView(launcherGrid)
-        val tip = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(14), dp(14), dp(10), 0)
-        }
-        tip.addView(icon(R.drawable.ic_bulb, cWarn), lp(dp(16), dp(16)).apply { topMargin = dp(2) })
-        tip.addView(tv("Dica: segure qualquer jogo para ver o perfil personalizado e o atalho de 1 toque", 13f, cMuted).apply {
-            setPadding(dp(10), 0, 0, 0)
-        })
-        lcard.addView(tip)
-        launcher.addView(lcard, FrameLayout.LayoutParams(match, wrap).apply { topMargin = dp(18) })
-        launcher.addView(tv("LANÇADOR DE JOGOS", 13f, cBg, Typeface.DEFAULT_BOLD).apply {
+        launcher.addView(lcard, FrameLayout.LayoutParams(match, match).apply { topMargin = dp(16) })
+        launcher.addView(tv("LANÇADOR DE JOGOS", 12f, cBg, Typeface.DEFAULT_BOLD).apply {
             letterSpacing = 0.15f
-            background = surface(16, cAccent, null)
-            setPadding(dp(28), dp(9), dp(28), dp(9))
+            background = surface(14, cAccent, null)
+            setPadding(dp(24), dp(8), dp(24), dp(8))
         }, FrameLayout.LayoutParams(wrap, wrap, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
-        col.addView(launcher)
+        launcher.addView(tv("Ver todos", 12f, cAccent, Typeface.DEFAULT_BOLD).apply {
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            setOnClickListener { showTab(1) }
+        }, FrameLayout.LayoutParams(wrap, wrap, Gravity.TOP or Gravity.END).apply {
+            topMargin = dp(22)
+            marginEnd = dp(10)
+        })
+        col.addView(launcher, lp(match, 0, 1f).apply { topMargin = dp(4) })
         renderLauncher()
         if (appsCache.isEmpty()) {
             Thread {
@@ -537,13 +541,12 @@ class MainActivity : Activity() {
         }
 
         // Controles rápidos
-        col.addView(space(14))
         val quick = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
-            background = surface(30, cSurface, null)
-            setPadding(dp(6), dp(16), dp(6), dp(14))
+            background = surface(28, cSurface, null)
+            setPadding(dp(4), dp(12), dp(4), dp(10))
         }
-        quick.addView(quickToggle(R.drawable.ic_dnd, "NÃO\nPERTURBE", isGameOn()) {
+        quick.addView(quickToggle(R.drawable.ic_dnd, "NÃO PERTURBE", isGameOn()) {
             setGameMode(!isGameOn(), true)
             showTab(0)
         }, lp(0, wrap, 1f))
@@ -554,7 +557,20 @@ class MainActivity : Activity() {
         quick.addView(quickToggle(R.drawable.ic_battery, "BATERIA", false) {
             openIntents(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS))
         }, lp(0, wrap, 1f))
-        col.addView(quick, lp(match, wrap))
+        col.addView(quick, lp(match, wrap).apply { topMargin = dp(10) })
+
+        refreshGameUi()
+        updateStats()
+        return col
+    }
+
+    /** Opções do Painel: Modo Jogo, temperatura e dispositivo (antes ficavam no fim do Painel). */
+    private fun buildOptions(): View {
+        val col = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), 0, dp(16), dp(32))
+        }
+        col.addView(subHeader("OPÇÕES"))
 
         // Modo Jogo
         col.addView(section("Modo Jogo"))
@@ -648,18 +664,37 @@ class MainActivity : Activity() {
 
         refreshGameUi()
         updateStats()
-        return scroll
+        return ScrollView(ctx).apply {
+            isVerticalScrollBarEnabled = false
+            addView(col)
+        }
+    }
+
+    private fun subHeader(title: String): View {
+        val head = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(22), dp(4), dp(8))
+        }
+        head.addView(icon(R.drawable.ic_back, cAccent).apply { setOnClickListener { closeSub() } }, lp(dp(30), dp(30)))
+        head.addView(tv(title, 20f, cText, Typeface.DEFAULT_BOLD).apply {
+            letterSpacing = 0.14f
+            setPadding(dp(16), 0, 0, 0)
+        })
+        return head
     }
 
     private fun updateStats() {
-        if (currentTab != 0 || subPage != null || !::gauge.isInitialized) return
+        if (currentTab != 0 || subPage == "gfx") return
+        val dash = subPage == null && ::gauge.isInitialized
+        val card = ::tempValue.isInitialized
 
         val am = getSystemService(ActivityManager::class.java)
         val mi = ActivityManager.MemoryInfo()
         am.getMemoryInfo(mi)
         val ramUsed = mi.totalMem - mi.availMem
         val ramPct = if (mi.totalMem > 0) (ramUsed * 100 / mi.totalMem).toInt() else 0
-        gauge.set(
+        if (dash) gauge.set(
             ramPct / 100f, "$ramPct%",
             String.format("%.1fG/%.0fG", ramUsed / 1e9, Math.ceil(mi.totalMem / 1e9)),
             if (ramPct >= 85) cWarn else cAccent
@@ -668,8 +703,8 @@ class MainActivity : Activity() {
         val b = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         if (b != null) {
             val temp = b.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10f
-            tempValue.text = String.format("%.1f °C", temp)
-            dashTemp.text = String.format("%.0f°C", temp)
+            if (card) tempValue.text = String.format("%.1f °C", temp)
+            if (dash) dashTemp.text = String.format("%.0f°C", temp)
 
             val thermal = try {
                 getSystemService(PowerManager::class.java).currentThermalStatus
@@ -688,19 +723,25 @@ class MainActivity : Activity() {
             }
             when (max(tempLevel, thermalLevel)) {
                 0 -> {
-                    updatePill(tempPill, "Normal", cGood)
-                    tempHint.text = "Temperatura ideal para jogar."
-                    dashTemp.setTextColor(cText)
+                    if (card) {
+                        updatePill(tempPill, "Normal", cGood)
+                        tempHint.text = "Temperatura ideal para jogar."
+                    }
+                    if (dash) dashTemp.setTextColor(cText)
                 }
                 1 -> {
-                    updatePill(tempPill, "Morno", cWarn)
-                    tempHint.text = "Tire a capinha e evite jogar carregando para não perder desempenho."
-                    dashTemp.setTextColor(cWarn)
+                    if (card) {
+                        updatePill(tempPill, "Morno", cWarn)
+                        tempHint.text = "Tire a capinha e evite jogar carregando para não perder desempenho."
+                    }
+                    if (dash) dashTemp.setTextColor(cWarn)
                 }
                 else -> {
-                    updatePill(tempPill, "Quente", cBad)
-                    tempHint.text = "O sistema já está reduzindo o desempenho. Deixe esfriar um pouco."
-                    dashTemp.setTextColor(cBad)
+                    if (card) {
+                        updatePill(tempPill, "Quente", cBad)
+                        tempHint.text = "O sistema já está reduzindo o desempenho. Deixe esfriar um pouco."
+                    }
+                    if (dash) dashTemp.setTextColor(cBad)
                 }
             }
         }
@@ -3232,10 +3273,10 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_HORIZONTAL
         }
         val circle = FrameLayout(ctx).apply { background = oval(alpha(cAccent, 40), null) }
-        circle.addView(icon(res, cAccent), FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER))
-        c.addView(circle, lp(dp(58), dp(58)))
+        circle.addView(icon(res, cAccent), FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
+        c.addView(circle, lp(dp(48), dp(48)))
         value.gravity = Gravity.CENTER
-        value.setPadding(0, dp(10), 0, 0)
+        value.setPadding(0, dp(8), 0, 0)
         c.addView(value)
         c.addView(tv(label, 12f, cMuted, Typeface.DEFAULT_BOLD).apply {
             letterSpacing = 0.2f
@@ -3244,7 +3285,7 @@ class MainActivity : Activity() {
         return c
     }
 
-    private fun tileLp(): LinearLayout.LayoutParams = lp(0, dp(96), 1f).apply {
+    private fun tileLp(): LinearLayout.LayoutParams = lp(0, dp(76), 1f).apply {
         marginStart = dp(3)
         marginEnd = dp(3)
     }
@@ -3265,11 +3306,11 @@ class MainActivity : Activity() {
             )
             setOnClickListener { onClick() }
         }
-        t.addView(icon(res, if (highlight) cAccent else cText), lp(dp(26), dp(26)))
-        t.addView(tv(label, 10.5f, cText, Typeface.DEFAULT_BOLD).apply {
+        t.addView(icon(res, if (highlight) cAccent else cText), lp(dp(24), dp(24)))
+        t.addView(tv(label, 10f, cText, Typeface.DEFAULT_BOLD).apply {
             gravity = Gravity.CENTER
-            maxLines = 2
-            setPadding(0, dp(8), 0, 0)
+            maxLines = 1
+            setPadding(0, dp(7), 0, 0)
         })
         return t
     }
@@ -3287,11 +3328,13 @@ class MainActivity : Activity() {
                 null
             )
         }
-        circle.addView(icon(res, if (on) cBg else cText), FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER))
-        c.addView(circle, lp(dp(58), dp(58)))
-        c.addView(tv(label, 10.5f, if (on) cAccent else cText, Typeface.DEFAULT_BOLD).apply {
+        circle.addView(icon(res, if (on) cBg else cText), FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
+        c.addView(circle, lp(dp(48), dp(48)))
+        c.addView(tv(label, 9.5f, if (on) cAccent else cMuted, Typeface.DEFAULT_BOLD).apply {
             gravity = Gravity.CENTER
-            setPadding(0, dp(8), 0, 0)
+            maxLines = 1
+            letterSpacing = 0.04f
+            setPadding(0, dp(6), 0, 0)
         })
         return c
     }
@@ -3301,7 +3344,7 @@ class MainActivity : Activity() {
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             background = surface(24, cSurface, null)
-            setPadding(dp(12), dp(16), dp(12), dp(12))
+            setPadding(dp(12), dp(14), dp(12), dp(10))
         }
         val head = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -3327,7 +3370,7 @@ class MainActivity : Activity() {
         head.addView(tv(" ms", 10f, cMuted, Typeface.DEFAULT_BOLD))
         card.addView(head)
         val chart = PingChartView(ctx)
-        card.addView(chart, lp(match, dp(58)).apply { topMargin = dp(12) })
+        card.addView(chart, lp(match, dp(38)).apply { topMargin = dp(10) })
         root.addView(card, FrameLayout.LayoutParams(match, wrap).apply { topMargin = dp(12) })
         val badge = tv("PRINCIPAL", 10f, cBg, Typeface.DEFAULT_BOLD).apply {
             background = surface(8, cAccent, null)
@@ -3496,7 +3539,7 @@ class MainActivity : Activity() {
         grid.removeAllViews()
         val games = appsCache.filter { it.isGame }
             .sortedWith(compareByDescending<AppItem> { it.lastPlayed }.thenBy { it.label.lowercase() })
-            .take(7)
+            .take(3)
         val cells = mutableListOf<View>()
         cells.add(launcherCell(null))
         games.forEach { cells.add(launcherCell(it)) }
@@ -3541,7 +3584,7 @@ class MainActivity : Activity() {
                 true
             }
         }
-        cell.addView(box, lp(dp(66), dp(66)))
+        cell.addView(box, lp(dp(60), dp(60)))
         cell.addView(tv(app?.label ?: "Adicionar jogo", 12f, cText, fontMedium).apply {
             gravity = Gravity.CENTER
             maxLines = 1
@@ -3698,9 +3741,10 @@ class MainActivity : Activity() {
         handler.removeCallbacks(refresher)
         stopNetLoop()
         content.removeAllViews()
-        content.addView(buildGfx())
+        content.addView(if (name == "gfx") buildGfx() else buildOptions())
         bottomBar.visibility = View.GONE
-        if (gfx == null && !gfxRunning) runGfxBench()
+        if (name == "gfx" && gfx == null && !gfxRunning) runGfxBench()
+        if (name == "options") startRefresh()
     }
 
     private fun closeSub() {

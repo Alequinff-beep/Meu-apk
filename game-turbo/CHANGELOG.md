@@ -1,5 +1,10 @@
 # Histórico de versões
 
+## v1.6.1: Painel numa tela só
+- Painel sem rolagem
+- Modo Jogo, temperatura e dispositivo movidos para Opções (engrenagem)
+- Barra de navegação flutuante só com ícones
+
 ## v1.6.0: Overdrive (novo nome e novo visual)
 - Novo nome: Overdrive
 - Painel de controle com medidor de memória, ping e temperatura
