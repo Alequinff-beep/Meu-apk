@@ -1,5 +1,13 @@
 # Histórico de versões
 
+## v2.0.0: o super app de desempenho para jogos
+- Relatório de cada partida e histórico de partidas
+- Mira na tela configurável
+- Central de rede: teste de velocidade, detalhes do Wi-Fi e DNS mais rápido
+- Teste de estabilidade (throttling) na Ferramenta GFX
+- Brilho no perfil de cada jogo
+- Novos atalhos no Painel: LIMPAR, MIRA, HUD, GFX, REDE
+
 ## v1.7.1: roxo e Assistente consertado na Xiaomi, Redmi e Poco
 - Roxo como cor padrão (e opção Lavanda)
 - Aviso e atalhos quando o Assistente está ativado mas parado (Início automático, Bateria, Acessibilidade)

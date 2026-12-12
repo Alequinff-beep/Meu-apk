@@ -489,13 +489,10 @@ class MainActivity : Activity() {
             setPadding(0, dp(10), 0, 0)
         }
         tiles.addView(tile(R.drawable.ic_nav_clean, "LIMPAR", false) { quickOptimize() }, tileLp())
-        tiles.addView(tile(R.drawable.ic_moon, "HIBERNAR", false) { hibernateNow(null, null) }, tileLp())
+        tiles.addView(tile(R.drawable.ic_crosshair, "MIRA", prefs.getBoolean("xhair", false)) { openSub("xhair") }, tileLp())
         tiles.addView(tile(R.drawable.ic_hud, "HUD", prefs.getBoolean("hud", false)) { toggleHud() }, tileLp())
         tiles.addView(tile(R.drawable.ic_tune, "GFX", false) { openSub("gfx") }, tileLp())
-        tiles.addView(tile(R.drawable.ic_analytics, "ANÁLISE", false) {
-            showTab(2)
-            startAnalysis()
-        }, tileLp())
+        tiles.addView(tile(R.drawable.ic_wifi, "REDE", false) { openSub("network") }, tileLp())
         col.addView(tiles)
 
         // Redes
@@ -504,6 +501,8 @@ class MainActivity : Activity() {
         val m = netCard(R.drawable.ic_signal, "Móvel")
         wifiViews = w
         cellViews = m
+        w.root.setOnClickListener { openSub("network") }
+        m.root.setOnClickListener { openSub("network") }
         nets.addView(w.root, lp(0, wrap, 1f).apply { marginEnd = dp(5) })
         nets.addView(m.root, lp(0, wrap, 1f).apply { marginStart = dp(5) })
         col.addView(nets)
@@ -574,6 +573,17 @@ class MainActivity : Activity() {
             setPadding(dp(16), 0, dp(16), dp(32))
         }
         col.addView(subHeader("OPÇÕES"))
+        col.addView(section("Recursos"))
+        col.addView(card().apply {
+            setPadding(dp(16), dp(6), dp(12), dp(6))
+            addView(settingRow("Histórico de partidas", "Resumo de cada partida") { openSub("sessions") })
+            addView(divider(4))
+            addView(settingRow("Mira na tela", "Estilo, cor, tamanho e posição") { openSub("xhair") })
+            addView(divider(4))
+            addView(settingRow("Central de rede", "Velocidade da internet e DNS mais rápido") { openSub("network") })
+            addView(divider(4))
+            addView(settingRow("Ferramenta GFX", "Recomendações e teste de estabilidade") { openSub("gfx") })
+        })
 
         // Modo Jogo
         col.addView(section("Modo Jogo"))
@@ -850,6 +860,16 @@ class MainActivity : Activity() {
     private fun buildGames(): View {
         val (scroll, col, sub) = page("Jogos", "Carregando…")
         gamesSub = sub
+        val sessions = GameMode.sessions(ctx)
+        col.addView(card().apply {
+            setPadding(dp(16), dp(6), dp(12), dp(6))
+            addView(settingRow(
+                "Histórico de partidas",
+                if (sessions.isEmpty()) "Tempo, bateria, temperatura e ping de cada partida"
+                else "${sessions.size} partidas · última: ${sessions.first().optString("label")}"
+            ) { openSub("sessions") })
+        })
+        col.addView(space(12))
 
         val search = EditText(ctx).apply {
             hint = "Buscar"
@@ -1897,6 +1917,14 @@ class MainActivity : Activity() {
                     if (v && !CleanerService.isEnabled(ctx)) showAssistantSetup()
                 }
             )
+            addView(divider())
+            addView(
+                switchRow(
+                    "Resumo da partida",
+                    "Ao sair de um jogo, mostra tempo, bateria gasta, temperatura e ping",
+                    prefs.getBoolean("sessionReport", true)
+                ) { v -> prefs.edit().putBoolean("sessionReport", v).apply() }
+            )
             addView(divider(4))
             addView(settingRow("Testar notificação", "Envia um aviso de exemplo agora") { testNotification() })
             addView(divider(4))
@@ -2391,6 +2419,15 @@ class MainActivity : Activity() {
         group("Não Perturbe", listOf("Padrão", "Notificações", "Tudo", "Desligado"), "pDnd_${app.pkg}")
         group("Hibernar apps antes de jogar", listOf("Padrão", "Sim", "Não"), "pHib_${app.pkg}")
         group("Volume do jogo", listOf("Manter", "50%", "75%", "100%"), "pVol_${app.pkg}")
+        group("Brilho da tela", listOf("Manter", "75%", "100%"), "pBright_${app.pkg}")
+        if (!Settings.System.canWrite(ctx)) {
+            box.addView(tv("Para o brilho funcionar, toque aqui e permita alterar as configurações do sistema.", 12f, cAccent).apply {
+                setPadding(dp(2), dp(8), 0, 0)
+                setOnClickListener {
+                    openIntents(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName")))
+                }
+            })
+        }
         box.addView(
             tv(
                 "\"Notificações\" silencia avisos. \"Tudo\" bloqueia também as chamadas. " +
@@ -3762,7 +3799,15 @@ class MainActivity : Activity() {
         handler.removeCallbacks(refresher)
         stopNetLoop()
         content.removeAllViews()
-        content.addView(if (name == "gfx") buildGfx() else buildOptions())
+        content.addView(
+            when (name) {
+                "gfx" -> buildGfx()
+                "sessions" -> buildSessions()
+                "xhair" -> buildCrosshair()
+                "network" -> buildNetwork()
+                else -> buildOptions()
+            }
+        )
         bottomBar.visibility = View.GONE
         if (name == "gfx" && gfx == null && !gfxRunning) runGfxBench()
         if (name == "options") startRefresh()
@@ -3965,6 +4010,7 @@ class MainActivity : Activity() {
         recRow(R.drawable.ic_sparkle, "ANTI-SERRILHADO", "Suaviza as bordas dos objetos", listOf("Desligado", "Desligado", "2x", "4x")[t])
         recRow(R.drawable.ic_cpu, "API DE RENDERIZAÇÃO", "Se o jogo deixar escolher", if (g.vulkan && t >= 2) "Vulkan" else "OpenGL ES")
         recRow(R.drawable.ic_battery, "MODO DE ENERGIA", "Para manter o desempenho estável", if (t >= 2) "Desempenho" else "Equilibrado")
+        gfxBox.addView(stabilityCard())
     }
 
     private fun recRow(res: Int, title: String, desc: String, value: String) {
@@ -4299,6 +4345,805 @@ class MainActivity : Activity() {
         } else {
             openIntents(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
         }
+    }
+
+    // =====================================================================
+    // v2: Partidas
+    // =====================================================================
+
+    private fun statCol(parent: LinearLayout, title: String, value: String, color: Int) {
+        val c = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        c.addView(tv(value, 16f, color, Typeface.DEFAULT_BOLD).apply { gravity = Gravity.CENTER })
+        c.addView(tv(title, 11f, cMuted).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(2), 0, 0)
+        })
+        parent.addView(c, lp(0, wrap, 1f))
+    }
+
+    private fun tempColor(t: Double): Int = when {
+        t >= 42 -> cBad
+        t >= 38 -> cWarn
+        else -> cGood
+    }
+
+    private fun buildSessions(): View {
+        val col = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), 0, dp(16), dp(32))
+        }
+        col.addView(subHeader("PARTIDAS"))
+        val all = GameMode.sessions(ctx)
+        val weekAgo = System.currentTimeMillis() - 7L * 24 * 3600 * 1000
+        val week = all.filter { it.optLong("start") >= weekAgo }
+
+        col.addView(card().apply {
+            addView(tv("ÚLTIMOS 7 DIAS", 11f, cMuted, Typeface.DEFAULT_BOLD).apply { letterSpacing = 0.12f })
+            val row = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(12), 0, 0)
+            }
+            statCol(row, "Partidas", "${week.size}", cText)
+            statCol(row, "Tempo jogado", durationText(week.sumOf { it.optLong("dur") }), cAccent)
+            val tMax = week.maxOfOrNull { it.optDouble("tMax") } ?: 0.0
+            statCol(row, "Temp. máxima", if (week.isEmpty()) "—" else String.format("%.0f °C", tMax), if (week.isEmpty()) cText else tempColor(tMax))
+            addView(row)
+        })
+
+        if (!prefs.getBoolean("autoDetect", false) || !CleanerService.isEnabled(ctx)) {
+            col.addView(space(12))
+            col.addView(card().apply {
+                addView(tv("Para registrar as partidas sozinho", 15f, cText, fontMedium))
+                addView(tv(
+                    "Ative a detecção automática de jogos. O Overdrive anota tempo, bateria, temperatura e ping de cada partida " +
+                        "e manda um resumo quando você sai do jogo.",
+                    13f, cMuted
+                ).apply { setPadding(0, dp(4), 0, 0) })
+                addView(primaryButton("Ativar detecção") {
+                    prefs.edit().putBoolean("autoDetect", true).apply()
+                    if (!CleanerService.isEnabled(ctx)) showAssistantSetup() else toast("Detecção automática ligada")
+                    openSub("sessions")
+                })
+            })
+        }
+
+        if (all.isEmpty()) {
+            col.addView(space(12))
+            col.addView(emptyState("Nenhuma partida ainda", "Jogue por mais de 2 minutos e o resumo aparece aqui."))
+        } else {
+            col.addView(section("Histórico"))
+            val df = java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.getDefault())
+            for (s in all.take(40)) {
+                val pkg = s.optString("pkg")
+                col.addView(card().apply {
+                    val head = LinearLayout(ctx).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                    }
+                    val icon = try {
+                        packageManager.getApplicationIcon(pkg)
+                    } catch (e: Exception) {
+                        null
+                    }
+                    head.addView(ImageView(ctx).apply { if (icon != null) setImageDrawable(icon) }, lp(dp(40), dp(40)))
+                    val texts = LinearLayout(ctx).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(dp(12), 0, 0, 0)
+                    }
+                    texts.addView(tv(s.optString("label", pkg), 15f, cText, fontMedium).apply {
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                    })
+                    texts.addView(tv("${df.format(java.util.Date(s.optLong("start")))} · ${durationText(s.optLong("dur"))}", 12f, cMuted))
+                    head.addView(texts, lp(0, wrap, 1f))
+                    addView(head)
+                    val stats = LinearLayout(ctx).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        setPadding(0, dp(14), 0, 0)
+                    }
+                    val b0 = s.optInt("bat0", -1)
+                    val b1 = s.optInt("bat1", -1)
+                    val bat = if (b0 >= 0 && b1 >= 0) {
+                        if (b1 <= b0) "-${b0 - b1}%" else "+${b1 - b0}%"
+                    } else {
+                        "—"
+                    }
+                    statCol(stats, "Bateria", bat, cText)
+                    val tm = s.optDouble("tMax")
+                    statCol(stats, "Temp. máx.", String.format("%.0f °C", tm), tempColor(tm))
+                    val pa = s.optLong("pAvg", -1L)
+                    statCol(stats, "Ping médio", if (pa >= 0) "$pa ms" else "—", if (pa < 0) cText else if (pa < 80) cGood else if (pa < 150) cWarn else cBad)
+                    addView(stats)
+                }.also { (it.layoutParams as LinearLayout.LayoutParams).bottomMargin = dp(10) })
+            }
+        }
+        return ScrollView(ctx).apply {
+            isVerticalScrollBarEnabled = false
+            addView(col)
+        }
+    }
+
+    // =====================================================================
+    // v2: Mira
+    // =====================================================================
+
+    private var xhPreview: CrosshairView? = null
+
+    private fun seekRow(title: String, min: Int, max: Int, value: Int, suffix: String, onChange: (Int) -> Unit): View {
+        val box = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(6), 0, dp(6))
+        }
+        val head = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+        head.addView(tv(title, 14f, cText), lp(0, wrap, 1f))
+        val label = tv("$value$suffix", 14f, cAccent, Typeface.DEFAULT_BOLD)
+        head.addView(label)
+        box.addView(head)
+        box.addView(SeekBar(ctx).apply {
+            this.max = max - min
+            progress = (value - min).coerceIn(0, max - min)
+            progressTintList = ColorStateList.valueOf(cAccent)
+            thumbTintList = ColorStateList.valueOf(cAccent)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                    val v = p + min
+                    label.text = "$v$suffix"
+                    if (fromUser) onChange(v)
+                }
+
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {
+                    CleanerService.refreshCrosshair()
+                }
+            })
+        }, lp(match, wrap).apply { topMargin = dp(4) })
+        return box
+    }
+
+    private fun updateXhPreview() {
+        val v = xhPreview ?: return
+        v.setup(
+            prefs.getInt("xhStyle", 0),
+            prefs.getString("xhColor", CrosshairView.COLORS[0]) ?: CrosshairView.COLORS[0],
+            prefs.getInt("xhAlpha", 90)
+        )
+        val size = dp(prefs.getInt("xhSize", 36))
+        v.layoutParams = FrameLayout.LayoutParams(size, size, Gravity.CENTER).apply {
+            leftMargin = dp(prefs.getInt("xhX", 0)) / 2
+            topMargin = dp(prefs.getInt("xhY", 0)) / 2
+        }
+    }
+
+    private fun buildCrosshair(): View {
+        val col = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), 0, dp(16), dp(32))
+        }
+        col.addView(subHeader("MIRA"))
+        col.addView(card().apply {
+            addView(
+                switchRow(
+                    "Mostrar mira nos jogos",
+                    "Aparece no centro da tela durante as partidas. É só visual: não mexe no jogo.",
+                    prefs.getBoolean("xhair", false)
+                ) { v ->
+                    prefs.edit().putBoolean("xhair", v).apply()
+                    if (v && !CleanerService.isEnabled(ctx)) showAssistantSetup()
+                    if (v && !prefs.getBoolean("autoDetect", false)) {
+                        toast("Dica: ligue a detecção automática para a mira aparecer em qualquer jogo")
+                    }
+                }
+            )
+        })
+        col.addView(space(12))
+        val previewBox = FrameLayout(ctx).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#2A2F3A"), Color.parseColor("#14161B"))
+            ).apply { cornerRadius = dp(24).toFloat() }
+        }
+        val pv = CrosshairView(ctx)
+        xhPreview = pv
+        previewBox.addView(pv)
+        previewBox.addView(tv("PRÉVIA", 10f, cMuted, Typeface.DEFAULT_BOLD).apply { letterSpacing = 0.15f },
+            FrameLayout.LayoutParams(wrap, wrap, Gravity.TOP or Gravity.START).apply {
+                topMargin = dp(12)
+                leftMargin = dp(14)
+            })
+        col.addView(previewBox, lp(match, dp(170)))
+        updateXhPreview()
+
+        col.addView(section("Estilo"))
+        col.addView(chips(CrosshairView.STYLES, prefs.getInt("xhStyle", 0)) { i ->
+            prefs.edit().putInt("xhStyle", i).apply()
+            updateXhPreview()
+            CleanerService.refreshCrosshair()
+        })
+
+        col.addView(section("Cor"))
+        val colors = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+        val currentColor = prefs.getString("xhColor", CrosshairView.COLORS[0])
+        CrosshairView.COLORS.forEach { hex ->
+            val dot = View(ctx).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.parseColor(hex))
+                    if (hex == currentColor) setStroke(dp(3), cText)
+                }
+                setOnClickListener {
+                    prefs.edit().putString("xhColor", hex).apply()
+                    CleanerService.refreshCrosshair()
+                    openSub("xhair")
+                }
+            }
+            colors.addView(dot, lp(dp(34), dp(34)).apply { marginEnd = dp(12) })
+        }
+        col.addView(colors)
+
+        col.addView(section("Ajustes"))
+        col.addView(card().apply {
+            addView(seekRow("Tamanho", 16, 96, prefs.getInt("xhSize", 36), " dp") { v ->
+                prefs.edit().putInt("xhSize", v).apply()
+                updateXhPreview()
+            })
+            addView(seekRow("Opacidade", 30, 100, prefs.getInt("xhAlpha", 90), "%") { v ->
+                prefs.edit().putInt("xhAlpha", v).apply()
+                updateXhPreview()
+            })
+            addView(seekRow("Horizontal", -60, 60, prefs.getInt("xhX", 0), "") { v ->
+                prefs.edit().putInt("xhX", v).apply()
+                updateXhPreview()
+            })
+            addView(seekRow("Vertical", -60, 60, prefs.getInt("xhY", 0), "") { v ->
+                prefs.edit().putInt("xhY", v).apply()
+                updateXhPreview()
+            })
+            addView(smallButton("Centralizar") {
+                prefs.edit().putInt("xhX", 0).putInt("xhY", 0).apply()
+                CleanerService.refreshCrosshair()
+                openSub("xhair")
+            })
+        })
+        col.addView(primaryButton("Testar na tela por 5 segundos") {
+            when {
+                !CleanerService.isEnabled(ctx) -> showAssistantSetup()
+                !CleanerService.previewCrosshair(5000) -> showAssistantNotRunning()
+                else -> toast("Olhe o centro da tela")
+            }
+        })
+        return ScrollView(ctx).apply {
+            isVerticalScrollBarEnabled = false
+            addView(col)
+        }
+    }
+
+    // =====================================================================
+    // v2: Central de rede
+    // =====================================================================
+
+    @Volatile private var speedRunning = false
+    private var speedGauge: GaugeView? = null
+    private var speedDl: TextView? = null
+    private var speedUl: TextView? = null
+    private var speedPing: TextView? = null
+    private var speedStatus: TextView? = null
+    private var speedBtn: TextView? = null
+    private var dnsBox: LinearLayout? = null
+    private var dnsResults: List<Pair<Triple<String, String, String>, Long?>> = emptyList()
+    private var dnsRunning = false
+
+    private val dnsServers = listOf(
+        Triple("Cloudflare", "one.one.one.one", "1.1.1.1"),
+        Triple("Google", "dns.google", "8.8.8.8"),
+        Triple("Quad9", "dns.quad9.net", "9.9.9.9"),
+        Triple("AdGuard", "dns.adguard-dns.com", "94.140.14.14")
+    )
+
+    private fun mbpsText(v: Double): String = if (v >= 100) String.format("%.0f", v) else String.format("%.1f", v)
+
+    private fun setSpeedGauge(mbps: Double, label: String) {
+        val frac = (Math.log10(1 + mbps) / Math.log10(1001.0)).toFloat()
+        speedGauge?.set(frac, mbpsText(mbps), label, cAccent)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun wifiDetails(): String? = try {
+        val wm = applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
+        val info = wm.connectionInfo
+        if (info == null || info.networkId == -1) {
+            null
+        } else {
+            val rssi = info.rssi
+            val quality = when {
+                rssi >= -55 -> "ótimo"
+                rssi >= -67 -> "bom"
+                rssi >= -75 -> "regular"
+                else -> "fraco"
+            }
+            val band = if (info.frequency >= 4900) "5 GHz" else "2,4 GHz"
+            "Sinal $quality ($rssi dBm) · $band · conexão de ${info.linkSpeed} Mbps"
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun buildNetwork(): View {
+        val col = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), 0, dp(16), dp(32))
+        }
+        col.addView(subHeader("REDE"))
+        val wifi = wifiDetails()
+        if (wifi != null) {
+            col.addView(card().apply {
+                addView(tv("WI-FI CONECTADO", 11f, cMuted, Typeface.DEFAULT_BOLD).apply { letterSpacing = 0.12f })
+                addView(tv(wifi, 14f, cText).apply { setPadding(0, dp(4), 0, 0) })
+                if (wifi.contains("2,4 GHz")) {
+                    addView(tv("Dica: se o roteador tiver rede 5 GHz, ela costuma dar ping menor.", 12.5f, cWarn).apply {
+                        setPadding(0, dp(6), 0, 0)
+                    })
+                }
+            })
+            col.addView(space(12))
+        }
+
+        col.addView(card().apply {
+            addView(tv("TESTE DE VELOCIDADE", 11f, cMuted, Typeface.DEFAULT_BOLD).apply { letterSpacing = 0.12f })
+            val g = GaugeView(ctx).apply { track = cTrack }
+            speedGauge = g
+            addView(LinearLayout(ctx).apply {
+                gravity = Gravity.CENTER
+                addView(g, lp(dp(180), dp(180)))
+            }, lp(match, wrap).apply { topMargin = dp(8) })
+            val row = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(8), 0, 0)
+            }
+            fun stat(title: String): TextView {
+                val c = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                }
+                val v = tv("—", 17f, cText, Typeface.DEFAULT_BOLD)
+                c.addView(v)
+                c.addView(tv(title, 11f, cMuted).apply { setPadding(0, dp(2), 0, 0) })
+                row.addView(c, lp(0, wrap, 1f))
+                return v
+            }
+            speedDl = stat("Download (Mbps)")
+            speedUl = stat("Upload (Mbps)")
+            speedPing = stat("Ping (ms)")
+            addView(row)
+            val status = tv("Mede a velocidade real da sua internet agora.", 12.5f, cMuted).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(12), 0, 0)
+            }
+            speedStatus = status
+            addView(status, lp(match, wrap))
+            val btn = primaryButton(if (speedRunning) "Parar" else "Iniciar teste") {
+                if (speedRunning) speedRunning = false else startSpeedTest()
+            }
+            speedBtn = btn
+            addView(btn)
+            addView(tv("Usa de 50 a 300 MB de dados. Prefira testar no Wi-Fi.", 11.5f, cFaint).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(8), 0, 0)
+            }, lp(match, wrap))
+        })
+        val last = prefs.getString("lastSpeed", null)
+        if (last != null && !speedRunning) {
+            val p = last.split(";")
+            if (p.size == 3) {
+                speedDl?.text = p[0]
+                speedUl?.text = p[1]
+                speedPing?.text = p[2]
+                setSpeedGauge(p[0].replace(",", ".").toDoubleOrNull() ?: 0.0, "Último teste")
+            }
+        } else {
+            setSpeedGauge(0.0, "Mbps")
+        }
+
+        col.addView(section("DNS mais rápido"))
+        col.addView(card().apply {
+            addView(tv(
+                "O DNS é quem encontra o endereço dos servidores. Um DNS rápido faz os jogos e sites conectarem mais rápido. " +
+                    "O Overdrive mede os principais e indica o melhor para o DNS privado do Android.",
+                13f, cMuted
+            ))
+            val current = try {
+                Settings.Global.getString(contentResolver, "private_dns_specifier")
+            } catch (e: Exception) {
+                null
+            }
+            if (!current.isNullOrBlank()) {
+                addView(tv("DNS privado atual: $current", 12.5f, cText).apply { setPadding(0, dp(8), 0, 0) })
+            }
+            val box = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, dp(8), 0, 0)
+            }
+            dnsBox = box
+            addView(box)
+            addView(primaryButton(if (dnsRunning) "Medindo…" else "Medir DNS") { startDnsTest() })
+        })
+        renderDns()
+        return ScrollView(ctx).apply {
+            isVerticalScrollBarEnabled = false
+            addView(col)
+        }
+    }
+
+    private fun startSpeedTest() {
+        if (speedRunning) return
+        speedRunning = true
+        speedBtn?.text = "Parar"
+        speedDl?.text = "—"
+        speedUl?.text = "—"
+        speedPing?.text = "—"
+        speedStatus?.text = "Medindo o ping…"
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        Thread {
+            val pings = ArrayList<Long>()
+            try {
+                val addr = InetAddress.getByName("speed.cloudflare.com")
+                repeat(8) {
+                    if (!speedRunning) return@repeat
+                    try {
+                        Socket().use { s ->
+                            val t0 = System.nanoTime()
+                            s.connect(InetSocketAddress(addr, 443), 2000)
+                            pings.add((System.nanoTime() - t0) / 1_000_000)
+                        }
+                    } catch (e: Exception) {
+                        // perdeu um
+                    }
+                    Thread.sleep(120)
+                }
+            } catch (e: Exception) {
+                // sem DNS
+            }
+            val ping = if (pings.isEmpty()) "—" else "${pings.sorted()[pings.size / 2]}"
+            runOnUiThread {
+                speedPing?.text = ping
+                speedStatus?.text = "Medindo o download…"
+            }
+            var dl = 0.0
+            if (speedRunning) {
+                dl = measureThroughput(true, 8) { v ->
+                    runOnUiThread {
+                        setSpeedGauge(v, "Download")
+                        speedDl?.text = mbpsText(v)
+                    }
+                }
+            }
+            runOnUiThread { speedStatus?.text = "Medindo o upload…" }
+            var ul = 0.0
+            if (speedRunning) {
+                ul = measureThroughput(false, 6) { v ->
+                    runOnUiThread {
+                        setSpeedGauge(v, "Upload")
+                        speedUl?.text = mbpsText(v)
+                    }
+                }
+            }
+            val ok = speedRunning
+            speedRunning = false
+            runOnUiThread {
+                window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                speedBtn?.text = "Testar de novo"
+                if (ok && dl > 0) {
+                    speedDl?.text = mbpsText(dl)
+                    speedUl?.text = if (ul > 0) mbpsText(ul) else "—"
+                    setSpeedGauge(dl, "Mbps de download")
+                    prefs.edit().putString("lastSpeed", "${mbpsText(dl)};${if (ul > 0) mbpsText(ul) else "—"};$ping").apply()
+                    speedStatus?.text = when {
+                        dl >= 50 -> "Excelente para jogar e fazer stream."
+                        dl >= 15 -> "Boa para jogar online."
+                        dl >= 5 -> "Dá para jogar, mas downloads e atualizações vão demorar."
+                        else -> "Internet lenta. Tente outra rede ou chegue mais perto do roteador."
+                    }
+                } else {
+                    speedStatus?.text = if (ok) "Não foi possível concluir. Confira a conexão." else "Teste interrompido."
+                }
+            }
+        }.start()
+    }
+
+    /** Mede Mbps por alguns segundos, ignorando o primeiro 1,5 s (aceleração da conexão). */
+    private fun measureThroughput(download: Boolean, seconds: Int, onProgress: (Double) -> Unit): Double {
+        val total = java.util.concurrent.atomic.AtomicLong(0)
+        val start = System.nanoTime()
+        val end = start + seconds * 1_000_000_000L
+        val threadCount = if (download) 4 else 3
+        val workers = (0 until threadCount).map {
+            Thread {
+                val buf = ByteArray(64 * 1024)
+                while (System.nanoTime() < end && speedRunning) {
+                    var conn: java.net.HttpURLConnection? = null
+                    try {
+                        if (download) {
+                            conn = java.net.URL("https://speed.cloudflare.com/__down?bytes=25000000").openConnection() as java.net.HttpURLConnection
+                            conn.connectTimeout = 5000
+                            conn.readTimeout = 5000
+                            conn.inputStream.use { ins ->
+                                while (System.nanoTime() < end && speedRunning) {
+                                    val n = ins.read(buf)
+                                    if (n < 0) break
+                                    total.addAndGet(n.toLong())
+                                }
+                            }
+                        } else {
+                            val size = 4_000_000
+                            conn = java.net.URL("https://speed.cloudflare.com/__up").openConnection() as java.net.HttpURLConnection
+                            conn.connectTimeout = 5000
+                            conn.readTimeout = 5000
+                            conn.doOutput = true
+                            conn.requestMethod = "POST"
+                            conn.setFixedLengthStreamingMode(size)
+                            conn.setRequestProperty("Content-Type", "application/octet-stream")
+                            conn.outputStream.use { out ->
+                                var sent = 0
+                                while (sent < size && System.nanoTime() < end && speedRunning) {
+                                    val n = minOf(buf.size, size - sent)
+                                    out.write(buf, 0, n)
+                                    sent += n
+                                    total.addAndGet(n.toLong())
+                                }
+                            }
+                            conn.responseCode
+                        }
+                    } catch (e: Exception) {
+                        try {
+                            Thread.sleep(150)
+                        } catch (ie: InterruptedException) {
+                            break
+                        }
+                    } finally {
+                        conn?.disconnect()
+                    }
+                }
+            }
+        }
+        workers.forEach { it.start() }
+        var baseBytes = -1L
+        var baseTime = 0L
+        var result = 0.0
+        while (System.nanoTime() < end && speedRunning) {
+            try {
+                Thread.sleep(250)
+            } catch (e: InterruptedException) {
+                break
+            }
+            val now = System.nanoTime()
+            if (baseBytes < 0 && now - start >= 1_500_000_000L) {
+                baseBytes = total.get()
+                baseTime = now
+            }
+            if (baseBytes >= 0 && now > baseTime) {
+                result = (total.get() - baseBytes) * 8.0 / ((now - baseTime) / 1e9) / 1e6
+                onProgress(result)
+            } else {
+                val el = (now - start) / 1e9
+                if (el > 0) onProgress(total.get() * 8.0 / el / 1e6)
+            }
+        }
+        workers.forEach {
+            try {
+                it.join(3000)
+            } catch (e: InterruptedException) {
+                // segue
+            }
+        }
+        return result
+    }
+
+    private fun startDnsTest() {
+        if (dnsRunning) return
+        dnsRunning = true
+        dnsResults = emptyList()
+        renderDns()
+        Thread {
+            val results = dnsServers.map { s ->
+                val times = ArrayList<Long>()
+                repeat(5) {
+                    try {
+                        Socket().use { sock ->
+                            val t0 = System.nanoTime()
+                            sock.connect(InetSocketAddress(InetAddress.getByName(s.third), 853), 2000)
+                            times.add((System.nanoTime() - t0) / 1_000_000)
+                        }
+                    } catch (e: Exception) {
+                        // sem resposta
+                    }
+                }
+                s to (if (times.isEmpty()) null else times.sorted()[times.size / 2])
+            }.sortedBy { it.second ?: Long.MAX_VALUE }
+            runOnUiThread {
+                dnsResults = results
+                dnsRunning = false
+                if (subPage == "network") openSub("network")
+            }
+        }.start()
+    }
+
+    private fun renderDns() {
+        val box = dnsBox ?: return
+        box.removeAllViews()
+        if (dnsRunning) {
+            box.addView(tv("Medindo Cloudflare, Google, Quad9 e AdGuard…", 13f, cMuted).apply { setPadding(0, dp(6), 0, 0) })
+            return
+        }
+        if (dnsResults.isEmpty()) return
+        val best = dnsResults.firstOrNull { it.second != null }
+        dnsResults.forEachIndexed { i, (s, ms) ->
+            if (i > 0) box.addView(divider(8))
+            val row = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val texts = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+            texts.addView(tv(s.first, 15f, cText, fontMedium))
+            texts.addView(tv(s.second, 12f, cMuted))
+            row.addView(texts, lp(0, wrap, 1f))
+            if (best != null && s == best.first) {
+                row.addView(pill("MAIS RÁPIDO", cGood), lp(wrap, wrap).apply { marginEnd = dp(10) })
+            }
+            row.addView(tv(if (ms != null) "$ms ms" else "sem resposta", 14f, if (ms == null) cBad else cText, Typeface.DEFAULT_BOLD))
+            box.addView(row)
+        }
+        if (best != null) {
+            box.addView(primaryButton("Usar ${best.first.first}") { useDns(best.first.second) })
+        }
+    }
+
+    private fun useDns(host: String) {
+        try {
+            getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("DNS", host))
+        } catch (e: Exception) {
+            // sem área de transferência
+        }
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Configurar DNS privado")
+            .setMessage(
+                "O endereço \"$host\" já foi copiado.\n\n" +
+                    "1. Toque em Abrir configurações\n" +
+                    "2. Entre em Rede e internet (ou Conexões) › DNS privado\n" +
+                    "3. Escolha \"Nome do host do provedor\" e cole o endereço\n" +
+                    "4. Salve\n\n" +
+                    "Na Xiaomi fica em Conexão e compartilhamento › DNS privado."
+            )
+            .setPositiveButton("Abrir configurações") { _, _ ->
+                openIntents(Intent(Settings.ACTION_WIRELESS_SETTINGS), Intent(Settings.ACTION_SETTINGS))
+            }
+            .setNegativeButton("Fechar", null)
+            .show()
+    }
+
+    // =====================================================================
+    // v2: Teste de estabilidade (throttling)
+    // =====================================================================
+
+    @Volatile private var stabRunning = false
+    private var stabScores: List<Long> = emptyList()
+    private var stabTemps: List<Float> = emptyList()
+
+    private fun cpuBurst(ms: Long): Long {
+        val cores = Runtime.getRuntime().availableProcessors()
+        val counts = LongArray(cores)
+        val end = System.nanoTime() + ms * 1_000_000L
+        val threads = (0 until cores).map { i ->
+            Thread {
+                var x = 1.0
+                var c = 0L
+                while (System.nanoTime() < end && stabRunning) {
+                    for (k in 0 until 1000) x = Math.sqrt(x * 1.0000001 + 0.5)
+                    c++
+                }
+                counts[i] = c + (if (x < 0) 1 else 0)
+            }
+        }
+        threads.forEach { it.start() }
+        threads.forEach { it.join() }
+        return counts.sum()
+    }
+
+    private fun startStability() {
+        if (stabRunning) return
+        stabRunning = true
+        stabScores = emptyList()
+        stabTemps = listOf(GameMode.batteryTemp(ctx))
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        renderGfx()
+        Thread {
+            for (i in 0 until 12) {
+                if (!stabRunning) break
+                val score = cpuBurst(10_000) / 10
+                val temp = GameMode.batteryTemp(ctx)
+                runOnUiThread {
+                    stabScores = stabScores + score
+                    stabTemps = stabTemps + temp
+                    if (subPage == "gfx") renderGfx()
+                }
+            }
+            runOnUiThread {
+                stabRunning = false
+                window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                if (subPage == "gfx") renderGfx()
+            }
+        }.start()
+    }
+
+    private fun stabilityCard(): View = gfxCard().apply {
+        val top = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        top.addView(icon(R.drawable.ic_flame, cAccent), lp(dp(22), dp(22)))
+        top.addView(tv("TESTE DE ESTABILIDADE", 15f, cText, monoBold).apply {
+            letterSpacing = 0.08f
+            setPadding(dp(10), 0, 0, 0)
+        })
+        addView(top)
+        addView(tv(
+            "Força o processador por 2 minutos e mostra quanto desempenho ele perde quando esquenta, " +
+                "como acontece numa partida longa.",
+            13f, cMuted
+        ).apply { setPadding(0, dp(8), 0, 0) })
+
+        val scores = stabScores
+        if (scores.isNotEmpty()) {
+            val maxS = scores.maxOrNull()?.coerceAtLeast(1L) ?: 1L
+            val chart = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.BOTTOM
+                setPadding(0, dp(14), 0, 0)
+            }
+            for (i in 0 until 12) {
+                val s = scores.getOrNull(i)
+                val h = if (s == null) 4 else (8 + 82 * s / maxS).toInt()
+                val ratio = if (s == null) 1.0 else s.toDouble() / maxS
+                val color = when {
+                    s == null -> cTrack
+                    ratio >= 0.9 -> cAccent
+                    ratio >= 0.75 -> cWarn
+                    else -> cBad
+                }
+                chart.addView(View(ctx).apply { background = surface(4, color, null) }, lp(0, dp(h), 1f).apply {
+                    marginEnd = if (i < 11) dp(4) else 0
+                })
+            }
+            addView(chart, lp(match, dp(104)))
+            val first = scores.take(2).maxOrNull() ?: 1L
+            val lastAvg = scores.takeLast(3).average()
+            val stab = if (scores.size >= 4) (lastAvg * 100 / first).toInt().coerceIn(0, 100) else -1
+            val t0 = stabTemps.firstOrNull() ?: 0f
+            val t1 = stabTemps.lastOrNull() ?: 0f
+            val res = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(14), 0, 0)
+            }
+            statCol(res, "Estabilidade", if (stab >= 0) "$stab%" else "…", if (stab >= 90) cGood else if (stab >= 75) cWarn else if (stab >= 0) cBad else cText)
+            statCol(res, "Temperatura", String.format("%.0f → %.0f °C", t0, t1), tempColor(t1.toDouble()))
+            statCol(res, "Tempo", "${scores.size * 10} s", cText)
+            addView(res)
+            if (!stabRunning && stab >= 0) {
+                addView(tv(
+                    when {
+                        stab >= 90 -> "Excelente: mantém o desempenho mesmo quente."
+                        stab >= 75 -> "Bom: perde um pouco quando esquenta."
+                        stab >= 60 -> "Regular: perde desempenho em partidas longas. Use gráficos um nível abaixo."
+                        else -> "Fraco: esquenta e reduz bastante. Use gráficos leves e tire a capinha."
+                    },
+                    13.5f, cText
+                ).apply { setPadding(0, dp(12), 0, 0) })
+            }
+        }
+        addView(primaryButton(if (stabRunning) "Parar teste" else if (scores.isEmpty()) "Iniciar teste (2 min)" else "Testar de novo") {
+            if (stabRunning) stabRunning = false else startStability()
+        })
     }
 
     // =====================================================================

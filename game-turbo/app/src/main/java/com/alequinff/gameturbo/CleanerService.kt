@@ -71,6 +71,18 @@ class CleanerService : AccessibilityService() {
         /** Ativado na Acessibilidade e de fato rodando agora. */
         fun isRunning(): Boolean = instance != null
 
+        fun refreshCrosshair() {
+            val s = instance ?: return
+            s.handler.post { s.reloadCrosshair() }
+        }
+
+        /** Mostra a mira por alguns segundos para testar. Retorna false se o Assistente não estiver rodando. */
+        fun previewCrosshair(ms: Long): Boolean {
+            val s = instance ?: return false
+            s.handler.post { s.previewCrosshair(ms) }
+            return true
+        }
+
         fun isEnabled(c: Context): Boolean {
             val enabled = Settings.Secure.getString(c.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
                 ?: return false
@@ -164,11 +176,31 @@ class CleanerService : AccessibilityService() {
             handler.removeCallbacks(this)
             try {
                 checkTemp()
+                sampleSession()
             } catch (e: Exception) {
                 // tenta de novo no próximo ciclo
             }
             handler.postDelayed(this, 30_000)
         }
+    }
+
+    private fun sampleSession() {
+        if (GameMode.prefs(this).getString("sessionPkg", null) == null) return
+        val app = applicationContext
+        Thread {
+            val temp = GameMode.batteryTemp(app)
+            val ping = try {
+                val addr = InetAddress.getByName("1.1.1.1")
+                Socket().use { s ->
+                    val t0 = System.nanoTime()
+                    s.connect(InetSocketAddress(addr, 443), 1500)
+                    (System.nanoTime() - t0) / 1_000_000
+                }
+            } catch (e: Exception) {
+                null
+            }
+            GameMode.recordSample(app, temp, ping)
+        }.start()
     }
 
     private fun checkTemp() {
@@ -215,6 +247,7 @@ class CleanerService : AccessibilityService() {
         if (!running && f != null && !GameMode.isGame(this, f)) {
             if (GameMode.prefs(this).getString("sessionPkg", null) != null) GameMode.exitGame(this)
             hideHud()
+            hideCrosshair()
         }
     }
 
@@ -230,6 +263,82 @@ class CleanerService : AccessibilityService() {
         if (ignored(pkg)) return
         detectGame(pkg)
         syncHud(pkg)
+        syncCrosshair(pkg)
+    }
+
+    // ------------------------------------------------------------------
+    // Mira na tela
+    // ------------------------------------------------------------------
+
+    private var crosshair: CrosshairView? = null
+    private var previewing = false
+
+    private fun syncCrosshair(pkg: String) {
+        if (previewing) return
+        val p = GameMode.prefs(this)
+        val want = p.getBoolean("xhair", false) && !running && p.getString("sessionPkg", null) == pkg
+        if (want) showCrosshair() else hideCrosshair()
+    }
+
+    private fun showCrosshair() {
+        if (crosshair != null) return
+        try {
+            val p = GameMode.prefs(this)
+            val view = CrosshairView(this).apply {
+                setup(
+                    p.getInt("xhStyle", 0),
+                    p.getString("xhColor", CrosshairView.COLORS[0]) ?: CrosshairView.COLORS[0],
+                    p.getInt("xhAlpha", 90)
+                )
+            }
+            val size = dp(p.getInt("xhSize", 36))
+            val lp = WindowManager.LayoutParams(
+                size, size,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.CENTER
+                x = dp(p.getInt("xhX", 0))
+                y = dp(p.getInt("xhY", 0))
+            }
+            getSystemService(WindowManager::class.java).addView(view, lp)
+            crosshair = view
+        } catch (e: Exception) {
+            crosshair = null
+        }
+    }
+
+    private fun hideCrosshair() {
+        val v = crosshair ?: return
+        try {
+            getSystemService(WindowManager::class.java).removeView(v)
+        } catch (e: Exception) {
+            // já removida
+        }
+        crosshair = null
+    }
+
+    /** Aplica mudanças feitas na tela da Mira. */
+    private fun reloadCrosshair() {
+        if (crosshair == null) return
+        hideCrosshair()
+        showCrosshair()
+    }
+
+    private fun previewCrosshair(ms: Long) {
+        previewing = true
+        hideCrosshair()
+        showCrosshair()
+        handler.postDelayed({
+            previewing = false
+            val p = GameMode.prefs(this)
+            val inGame = p.getBoolean("xhair", false) && p.getString("sessionPkg", null) != null
+            if (!inGame) hideCrosshair()
+        }, ms)
     }
 
     private fun detectGame(pkg: String) {
@@ -266,6 +375,7 @@ class CleanerService : AccessibilityService() {
     override fun onDestroy() {
         handler.removeCallbacks(tempWatch)
         hideHud()
+        hideCrosshair()
         if (running) finishRun(true)
         instance = null
         super.onDestroy()
@@ -287,6 +397,7 @@ class CleanerService : AccessibilityService() {
         running = true
         runStarted = System.currentTimeMillis()
         hideHud()
+        hideCrosshair()
         showOverlay()
         openCurrent()
     }
