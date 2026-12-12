@@ -179,9 +179,9 @@ class CleanerService : AccessibilityService() {
         if (p.getLong("tempAlertedFor", -1L) == start) return
         val b = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return
         val temp = b.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10f
-        val thermal = if (android.os.Build.VERSION.SDK_INT >= 29) {
+        val thermal = try {
             getSystemService(android.os.PowerManager::class.java).currentThermalStatus
-        } else {
+        } catch (e: Exception) {
             0
         }
         if (temp >= 43f || thermal >= android.os.PowerManager.THERMAL_STATUS_SEVERE) {

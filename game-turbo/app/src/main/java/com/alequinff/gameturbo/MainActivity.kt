@@ -145,7 +145,6 @@ class MainActivity : Activity() {
     private val uninstallQueue = ArrayDeque<String>()
     private val reqUninstall = 13
     private val reqWrite = 14
-    private val reqFiles = 15
 
     // Fotos
     private var photoLevel = 0
@@ -710,9 +709,9 @@ class MainActivity : Activity() {
             if (card) tempValue.text = String.format("%.1f °C", temp)
             if (dash) dashTemp.text = String.format("%.0f°C", temp)
 
-            val thermal = if (Build.VERSION.SDK_INT >= 29) {
+            val thermal = try {
                 getSystemService(PowerManager::class.java).currentThermalStatus
-            } else {
+            } catch (e: Exception) {
                 0
             }
             val tempLevel = when {
@@ -779,7 +778,7 @@ class MainActivity : Activity() {
             "Memória RAM" to fmt(mi.totalMem)
         )
         try {
-            val d = screen()
+            val d = display
             if (d != null) {
                 val m = d.mode
                 rows.add(
@@ -794,7 +793,7 @@ class MainActivity : Activity() {
 
     private fun displayTip(): String? {
         return try {
-            val d = screen() ?: return null
+            val d = display ?: return null
             val maxHz = d.supportedModes.maxOf { it.refreshRate }
             if (maxHz > d.refreshRate + 1f) "Sua tela vai até ${maxHz.roundToInt()} Hz" else null
         } catch (e: Exception) {
@@ -1299,13 +1298,6 @@ class MainActivity : Activity() {
     }
 
     private fun openFilesAccess() {
-        if (Build.VERSION.SDK_INT < 30) {
-            requestPermissions(
-                arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE),
-                reqFiles
-            )
-            return
-        }
         openIntents(
             Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")),
             Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
@@ -1582,10 +1574,6 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == reqFiles) {
-            if (onboardingStep >= 0) showOnboarding(onboardingStep) else showTab(currentTab)
-            return
-        }
         if (requestCode == reqNotif) {
             if (onboardingStep >= 0) showOnboarding(onboardingStep) else if (currentTab == 3) showTab(3)
             return
@@ -1693,7 +1681,11 @@ class MainActivity : Activity() {
         Thread {
             for ((iv, uri) in thumbs) {
                 if (gen != thumbGen) return@Thread
-                val bmp = media.thumbnail(uri, size.width)
+                val bmp = try {
+                    contentResolver.loadThumbnail(uri, size, null)
+                } catch (e: Exception) {
+                    null
+                }
                 if (bmp != null) runOnUiThread { if (gen == thumbGen) iv.setImageBitmap(bmp) }
             }
         }.start()
@@ -1769,21 +1761,6 @@ class MainActivity : Activity() {
 
     private fun deleteSelected() {
         if (selected.isEmpty()) return
-        if (Build.VERSION.SDK_INT < 30) {
-            // Android 9 e 10: apaga direto (com a permissão de armazenamento)
-            val uris = selected.toList()
-            Thread {
-                for (u in uris) {
-                    try {
-                        contentResolver.delete(u, null, null)
-                    } catch (e: Exception) {
-                        // sem permissão para esse arquivo
-                    }
-                }
-                runOnUiThread { onFilesDeleted() }
-            }.start()
-            return
-        }
         try {
             val pi = MediaStore.createDeleteRequest(contentResolver, selected.toList())
             startIntentSenderForResult(pi.intentSender, reqDelete, null, 0, 0, 0)
@@ -1795,7 +1772,14 @@ class MainActivity : Activity() {
     @Deprecated("Activity puro, sem AndroidX")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == reqDelete && resultCode == RESULT_OK) onFilesDeleted()
+        if (requestCode == reqDelete && resultCode == RESULT_OK) {
+            val freed = files.filter { it.uri in selected }.sumOf { it.size }
+            files.removeAll { it.uri in selected }
+            selected.clear()
+            toast("Pronto! ${fmt(freed)} liberados.")
+            AutoClean.addFreed(ctx, freed, "Arquivos apagados")
+            if (currentTab == 2) renderResults()
+        }
         if (requestCode == reqUninstall) uninstallNext()
         if (requestCode == reqWrite) {
             val list = pendingPhotos
@@ -3060,33 +3044,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun onFilesDeleted() {
-        val freed = files.filter { it.uri in selected }.sumOf { it.size }
-        files.removeAll { it.uri in selected }
-        selected.clear()
-        toast("Pronto! ${fmt(freed)} liberados.")
-        AutoClean.addFreed(ctx, freed, "Arquivos apagados")
-        if (currentTab == 2) renderResults()
-    }
-
-    /** Tela do aparelho em qualquer versão do Android. */
-    @Suppress("DEPRECATION")
-    private fun screen(): android.view.Display? = try {
-        if (Build.VERSION.SDK_INT >= 30) display else windowManager.defaultDisplay
-    } catch (e: Throwable) {
-        null
-    }
-
     private fun requestPhotoWrite(list: List<MediaFile>) {
-        if (Build.VERSION.SDK_INT < 30) {
-            // Android 9 e 10: a permissão de armazenamento já permite editar
-            if (!Junk.hasFilesAccess()) {
-                openFilesAccess()
-                return
-            }
-            runPhotoOptimize(list)
-            return
-        }
         try {
             val pi = MediaStore.createWriteRequest(contentResolver, list.map { it.uri })
             pendingPhotos = list
@@ -4067,7 +4025,7 @@ class MainActivity : Activity() {
         var longSide = 0
         var shortSide = 0
         try {
-            val d = screen()
+            val d = display
             if (d != null) {
                 maxHz = d.supportedModes.maxOf { it.refreshRate }.roundToInt()
                 val m = d.mode

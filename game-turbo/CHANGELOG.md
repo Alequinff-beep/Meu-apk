@@ -1,9 +1,5 @@
 # Histórico de versões
 
-## v1.7.2: Android 9 e 10
-- Versão mínima baixou do Android 11 para o Android 9
-- Recursos novos protegidos com alternativas para versões antigas
-
 ## v1.7.1: roxo e Assistente consertado na Xiaomi, Redmi e Poco
 - Roxo como cor padrão (e opção Lavanda)
 - Aviso e atalhos quando o Assistente está ativado mas parado (Início automático, Bateria, Acessibilidade)

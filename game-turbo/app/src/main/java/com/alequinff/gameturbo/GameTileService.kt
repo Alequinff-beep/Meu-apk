@@ -46,12 +46,10 @@ class GameTileService : TileService() {
         val on = GameMode.isOn(this)
         tile.state = if (on) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         tile.label = "Modo Jogo"
-        if (Build.VERSION.SDK_INT >= 29) {
-            tile.subtitle = when {
-                !GameMode.hasAccess(this) -> "Toque para permitir"
-                on -> "Ligado"
-                else -> "Desligado"
-            }
+        tile.subtitle = when {
+            !GameMode.hasAccess(this) -> "Toque para permitir"
+            on -> "Ligado"
+            else -> "Desligado"
         }
         tile.updateTile()
     }
