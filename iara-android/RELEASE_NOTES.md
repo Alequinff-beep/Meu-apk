@@ -1,9 +1,8 @@
-## Iara 3.1 — trabalha em segundo plano
+## Iara 3.2 — Gemini com as chaves novas do Google
 
-- **Continua pensando com o app fechado**: mande a pergunta e vá fazer outra coisa. Enquanto ela trabalha aparece "Iara está pensando…" na barra de notificações, com o progresso e um botão **Parar**
-- **Avisa quando termina**: chega uma notificação "✓ Código pronto" (ou "Iara respondeu") com o começo da resposta. Toque nela para abrir direto na conversa
-- **Modo agente também avisa**: se ela testou o código e rodou sem erro, a notificação diz "Código pronto e testado"
-- Na primeira vez o Android pede permissão para mostrar notificações: toque em **Permitir**
-- Dá para desligar em Ajustes → "Me avisar com notificação quando a Iara terminar"
+- **Corrigido "Chave da API inválida" no Gemini**: o Google passou a gerar chaves que começam com `AQ.` (antes eram `AIza…`). A Iara agora fala com o Gemini pelo caminho oficial dele, que aceita os dois tipos de chave
+- Escolhe sozinha o **Gemini Flash mais novo** que a sua chave pode usar
+- Mostra o raciocínio do Gemini (quando o modelo pensa antes de responder)
+- Mensagens de erro mais claras quando o modelo não está liberado no plano gratuito
 
-Baixe o **Iara-v3.1.0.apk** abaixo e instale por cima da versão anterior.
+Baixe o **Iara-v3.2.0.apk** abaixo e instale por cima da versão anterior.

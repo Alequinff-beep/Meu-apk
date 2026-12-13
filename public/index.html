@@ -626,7 +626,7 @@ h4{font:600 15px Outfit,sans-serif;margin:18px 0 8px}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
 <script>
 {
-const VERSION = '3.1';
+const VERSION = '3.2';
 const TEST = !!(window.claude && typeof window.claude.use === 'function') || /claude/.test(location.hostname);
 const ANDROID = !!window.IaraAndroid;
 if(ANDROID){
@@ -639,7 +639,7 @@ const DS_VISION = 'deepseek-v4-flash';
 const PROV = {
   deepseek:   {n:'DeepSeek', d:'Barato, ótimo em código, entende fotos', base:'https://api.deepseek.com', kind:'oai', site:'platform.deepseek.com', def:'deepseek-v4-flash', list:['deepseek-v4-flash','deepseek-v4-pro']},
   openai:     {n:'ChatGPT (OpenAI)', d:'Os modelos GPT', base:'https://api.openai.com/v1', kind:'oai', site:'platform.openai.com', pref:/^gpt-[\d.]+(-mini)?$|^gpt-.*mini/},
-  gemini:     {n:'Gemini (Google)', d:'Tem plano gratuito', base:'https://generativelanguage.googleapis.com/v1beta/openai', kind:'oai', site:'aistudio.google.com', pref:/gemini.*flash(?!.*(image|tts|lite|live))/},
+  gemini:     {n:'Gemini (Google)', d:'Tem plano gratuito', base:'https://generativelanguage.googleapis.com/v1beta', kind:'gemini', site:'aistudio.google.com', pref:/^gemini-[\d.]+-flash(?!.*(image|tts|lite|live|audio|embed))/},
   anthropic:  {n:'Claude (Anthropic)', d:'Excelente pra textos e código', base:'https://api.anthropic.com/v1', kind:'anthropic', site:'console.anthropic.com', pref:/sonnet/},
   groq:       {n:'Groq', d:'Respostas super rápidas, plano gratuito', base:'https://api.groq.com/openai/v1', kind:'oai', site:'console.groq.com', pref:/llama.*(70b|versatile)|gpt-oss/},
   openrouter: {n:'OpenRouter', d:'Centenas de IAs com uma chave só', base:'https://openrouter.ai/api/v1', kind:'oai', site:'openrouter.ai', pref:/:free$/},
@@ -735,6 +735,8 @@ let cfg = (() => {
   return c;
 })();
 const saveCfg = () => ls.set(P + 'cfg', cfg);
+// 3.2: Gemini agora usa o endpoint nativo — escolhe o modelo de novo uma vez (chaves novas "AQ." não acessam todos)
+if(!ls.get('iara_gemini_native', false)){ ls.set('iara_gemini_native', true); if(cfg.models && cfg.models.gemini){ cfg.models.gemini = ''; if(cfg.lists) cfg.lists.gemini = []; saveCfg(); } }
 let chats = [], cur = null, ready = false, pending = [], busy = null, saveT = 0;
 const chat = $('chat'), main = $('main'), ta = $('t');
 const save = () => { ls.set(P + 'cur', cur); clearTimeout(saveT); saveT = setTimeout(() => KV.set(P + 'chats', chats), 250); };
@@ -2219,19 +2221,34 @@ function canFailover(e){ return e instanceof TypeError || e.status === 429 || e.
 function apiBase(pk){ return (pk === 'custom' ? (cfg.base || '') : PROV[pk].base).replace(/\/+$/, ''); }
 function authHeaders(pk, key){
   if(PROV[pk].kind === 'anthropic') return {'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true'};
+  if(PROV[pk].kind === 'gemini') return {'x-goog-api-key': key};
   const h = {'Authorization': 'Bearer ' + key};
   if(pk === 'openrouter'){ h['HTTP-Referer'] = location.origin; h['X-Title'] = aiName(); }
   return h;
 }
 async function listModels(pk, key, base){
-  const url = (pk === 'custom' ? (base || '').replace(/\/+$/, '') : apiBase(pk)) + '/models';
+  const url = (pk === 'custom' ? (base || '').replace(/\/+$/, '') : apiBase(pk)) + '/models' + (PROV[pk].kind === 'gemini' ? '?pageSize=200' : '');
   const r = await fetch(url, {headers: authHeaders(pk, key)});
+  if(PROV[pk].kind === 'gemini' && r.ok){
+    const j = await r.json();
+    return (j.models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
+      .map(m => String(m.name || '').replace(/^models\//, '')).filter(id => id && !JUNK.test(id)).sort();
+  }
   if(r.status === 401 || r.status === 403) throw new Error('Chave inválida pra ' + PROV[pk].n + '.');
   if(!r.ok) throw new Error('Erro ' + r.status + ' ao listar modelos.');
   const j = await r.json();
   return (j.data || j.models || []).map(m => String(m.id || m.name || '').replace(/^models\//, '')).filter(id => id && !JUNK.test(id)).sort();
 }
-function pickModel(pk, list){ const p = PROV[pk].pref; return (p && list.find(id => p.test(id))) || list[0] || ''; }
+function verNum(id){ const m = /(\d+(?:\.\d+)?)/.exec(id); return m ? parseFloat(m[1]) : 0; }
+function pickModel(pk, list){
+  const p = PROV[pk].pref;
+  if(PROV[pk].kind === 'gemini'){
+    // pega o Flash mais novo; prefere versão estável a "preview"/"exp"
+    const ok = list.filter(id => p.test(id)).sort((a, b) => (/preview|exp/.test(a) - /preview|exp/.test(b)) || verNum(b) - verNum(a) || a.length - b.length);
+    return ok[0] || list.find(id => /^gemini/.test(id)) || list[0] || '';
+  }
+  return (p && list.find(id => p.test(id))) || list[0] || '';
+}
 async function ensureModel(){
   const pk = cfg.provider;
   if(cfg.models[pk]) return cfg.models[pk];
@@ -2271,6 +2288,37 @@ function httpError(status, text, pk){
   const msg = {400: 'A IA recusou o pedido (erro 400). Se mandou foto, talvez esse modelo não aceite imagens.', 401: `Chave da API inválida pra ${n}. Confira em Ajustes.`, 402: `Sem saldo na conta ${n}. Coloque créditos na plataforma.`, 403: `Acesso negado pela ${n}. Confira a chave e o modelo.`, 404: 'Modelo não encontrado. Escolha outro nos Ajustes (toque em Carregar modelos).', 413: 'Os anexos ficaram grandes demais. Mande menos fotos de uma vez.', 429: 'Muitas mensagens seguidas ou limite do plano atingido. Espere um pouco e tente de novo.'}[status];
   let detail = ''; try{ const j = JSON.parse(text); detail = (j.error && (j.error.message || j.error)) || j.message || ''; }catch(_){ detail = text.slice(0, 200); }
   const err = new Error((msg || 'Erro ' + status) + (detail && typeof detail === 'string' ? '\n(' + detail.slice(0, 220) + ')' : '')); err.status = status; return err;
+}
+/* Gemini pelo endpoint nativo: aceita as chaves novas "AQ." e as antigas "AIza" */
+async function callGemini(pk, model, hist, signal, onText, onThink){
+  const contents = hist.map(m => ({role: m.role === 'assistant' ? 'model' : 'user', parts: Array.isArray(m.content)
+    ? m.content.map(b => b.type === 'text' ? {text: b.text} : {inline_data: {mime_type: (b.image_url.url.match(/^data:([^;]+)/) || [])[1] || 'image/jpeg', data: b.image_url.url.split(',')[1]}})
+    : [{text: m.content || ' '}]}));
+  const gen = {maxOutputTokens: 16384};
+  if(cfg.temp !== null && cfg.temp !== undefined) gen.temperature = cfg.temp;
+  if(/gemini-(2\.5|[3-9])/.test(model)) gen.thinkingConfig = {includeThoughts: true};
+  const body = {systemInstruction: {parts: [{text: sysPrompt()}]}, contents, generationConfig: gen};
+  const url = apiBase(pk) + '/models/' + encodeURIComponent(model) + ':streamGenerateContent?alt=sse';
+  const res = await fetch(url, {method: 'POST', signal, headers: Object.assign({'Content-Type': 'application/json'}, authHeaders(pk, cfg.keys[pk])), body: JSON.stringify(body)});
+  if(!res.ok){
+    const txt = await res.text().catch(() => '');
+    if(res.status === 429 && /limit: ?0\b/.test(txt)){ const e = new Error(`O modelo ${model} não está liberado no plano gratuito desta chave. Em Ajustes, toque em "Carregar modelos" e escolha outro Gemini (ex.: um mais novo).`); e.status = 429; throw e; }
+    if(res.status === 404 || (res.status === 403 && /model/i.test(txt))){ cfg.models[pk] = ''; saveCfg(); }
+    throw httpError(res.status, txt, pk);
+  }
+  let blocked = '', got = false;
+  await readSSE(res, j => {
+    if(j.error) throw new Error(j.error.message || 'Erro do Gemini');
+    if(j.promptFeedback && j.promptFeedback.blockReason) blocked = j.promptFeedback.blockReason;
+    const cand = (j.candidates || [])[0]; if(!cand) return;
+    for(const part of ((cand.content || {}).parts || [])){
+      if(typeof part.text !== 'string') continue;
+      if(part.thought) onThink(part.text); else { got = true; onText(part.text); }
+    }
+    if(cand.finishReason){ lastFinish = cand.finishReason === 'MAX_TOKENS' ? 'length' : cand.finishReason; if(/SAFETY|PROHIBITED|BLOCKLIST|SPII/.test(cand.finishReason)) blocked = cand.finishReason; }
+  });
+  if(!got && blocked) throw new Error('O Gemini bloqueou essa resposta pelos filtros dele (' + blocked + '). Tente reformular o pedido.');
+  return model;
 }
 async function callOAI(pk, model, hist, signal, onText, onThink){
   const hasImg = hist.some(m => Array.isArray(m.content));
@@ -2423,7 +2471,7 @@ async function generate(){
       for(const pk of order){
         try{
           const model = await modelFor(pk);
-          const call = PROV[pk].kind === 'anthropic' ? callAnthropic : callOAI;
+          const call = PROV[pk].kind === 'anthropic' ? callAnthropic : PROV[pk].kind === 'gemini' ? callGemini : callOAI;
           const used = await call(pk, model, hist, busy.signal, t => { answer += t; tick(); }, t => { thought += t; tick(); });
           by = PROV[pk].n.replace(/ \(.*\)/, '') + ' · ' + used;
           if(pk !== cfg.provider) fb = PROV[cfg.provider].n.replace(/ \(.*\)/, '') + ' falhou';
@@ -2624,8 +2672,8 @@ function fillKeys(){
     row.querySelector('[data-use]').onclick = () => { if(!draft.keys[k]){ st.className = 'st bad'; st.textContent = 'Cole a chave primeiro.'; return; } draft.provider = k; fillKeys(); fillProv(); };
     row.querySelector('[data-test]').onclick = async () => {
       const key = draft.keys[k]; if(!key){ st.className = 'st bad'; st.textContent = 'Cole a chave primeiro.'; return; }
-      const fmt = {deepseek: /^sk-/, openai: /^sk-/, anthropic: /^sk-ant-/, groq: /^gsk_/, openrouter: /^sk-or-/, gemini: /^AIza/};
-      const hint = fmt[k] && !fmt[k].test(key) ? ` Atenção: a chave da ${PROV[k].n} costuma começar com "${fmt[k].source.replace('^', '')}". Você pode ter copiado o ID ou o nome da chave, e não ela mesma. Crie uma nova e copie o texto que aparece na hora.` : '';
+      const fmt = {deepseek: /^sk-/, openai: /^sk-/, anthropic: /^sk-ant-/, groq: /^gsk_/, openrouter: /^sk-or-/, gemini: /^(AIza|AQ\.)/};
+      const hint = fmt[k] && !fmt[k].test(key) ? ` Atenção: a chave da ${PROV[k].n} costuma começar com "${fmt[k].source.replace(/[\^()\\]/g, '').replace('|', '" ou "')}". Você pode ter copiado o ID ou o nome da chave, e não ela mesma. Crie uma nova e copie o texto que aparece na hora.` : '';
       st.className = 'st'; st.textContent = 'Testando…';
       try{ const list = await listModels(k, key, draft.base); draft.lists[k] = list; if(!draft.models[k]) draft.models[k] = PROV[k].def || pickModel(k, list);
         st.className = 'st ok'; st.textContent = `✓ Funcionando! ${list.length} modelos disponíveis.`; }
