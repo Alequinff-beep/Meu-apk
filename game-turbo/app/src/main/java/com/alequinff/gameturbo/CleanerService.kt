@@ -71,6 +71,18 @@ class CleanerService : AccessibilityService() {
         /** Ativado na Acessibilidade e de fato rodando agora. */
         fun isRunning(): Boolean = instance != null
 
+        fun refreshHud() {
+            val s = instance ?: return
+            s.handler.post { s.reloadHud() }
+        }
+
+        /** Mostra o HUD por alguns segundos para testar. Retorna false se o Assistente não estiver rodando. */
+        fun previewHud(ms: Long): Boolean {
+            val s = instance ?: return false
+            s.handler.post { s.previewHud(ms) }
+            return true
+        }
+
         fun refreshCrosshair() {
             val s = instance ?: return
             s.handler.post { s.reloadCrosshair() }
@@ -276,7 +288,8 @@ class CleanerService : AccessibilityService() {
     private fun syncCrosshair(pkg: String) {
         if (previewing) return
         val p = GameMode.prefs(this)
-        val want = p.getBoolean("xhair", false) && !running && p.getString("sessionPkg", null) == pkg
+        val inGame = p.getString("sessionPkg", null) == pkg || GameMode.isGame(this, pkg)
+        val want = p.getBoolean("xhair", false) && !running && inGame
         if (want) showCrosshair() else hideCrosshair()
     }
 
@@ -655,6 +668,9 @@ class CleanerService : AccessibilityService() {
     private var hudBat: TextView? = null
     private var hudPing: TextView? = null
     private var hudClock: TextView? = null
+    private var hudRam: TextView? = null
+    private var hudWatt: TextView? = null
+    private var hudHz: TextView? = null
 
     @Volatile
     private var hudPingMs = -1L
@@ -671,10 +687,31 @@ class CleanerService : AccessibilityService() {
         }
     }
 
+    private var previewingHud = false
+
+    /** O HUD aparece em qualquer jogo na tela (não só quando aberto pelo Overdrive). */
     private fun syncHud(pkg: String) {
+        if (previewingHud) return
         val p = GameMode.prefs(this)
-        val want = p.getBoolean("hud", false) && !running && p.getString("sessionPkg", null) == pkg
+        val inGame = p.getString("sessionPkg", null) == pkg || GameMode.isGame(this, pkg)
+        val want = p.getBoolean("hud", false) && !running && inGame
         if (want) showHud() else hideHud()
+    }
+
+    private fun previewHud(ms: Long) {
+        previewingHud = true
+        hideHud()
+        showHud()
+        handler.postDelayed({
+            previewingHud = false
+            hideHud()
+        }, ms)
+    }
+
+    private fun reloadHud() {
+        if (hud == null) return
+        hideHud()
+        showHud()
     }
 
     private fun showHud() {
@@ -701,11 +738,21 @@ class CleanerService : AccessibilityService() {
             val t = item()
             val b = item()
             val pg = item()
+            val rm = item()
+            val wt = item()
+            val hz = item()
             val ck = item()
-            box.addView(t)
-            box.addView(b)
-            box.addView(pg)
-            box.addView(ck)
+            fun add(v: TextView, key: String) {
+                if (p.getBoolean(key, true)) box.addView(v)
+            }
+            add(t, "hudTemp")
+            add(b, "hudBat")
+            add(pg, "hudPing")
+            add(rm, "hudRam")
+            add(wt, "hudWatt")
+            add(hz, "hudHz")
+            add(ck, "hudClock")
+            if (box.childCount == 0) box.addView(t)
 
             val lp = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -758,6 +805,9 @@ class CleanerService : AccessibilityService() {
             hudTemp = t
             hudBat = b
             hudPing = pg
+            hudRam = rm
+            hudWatt = wt
+            hudHz = hz
             hudClock = ck
             startHudPing()
             handler.post(hudTick)
@@ -824,6 +874,41 @@ class CleanerService : AccessibilityService() {
             )
         )
         hudClock?.text = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
+
+        // Memória em uso
+        try {
+            val am = getSystemService(android.app.ActivityManager::class.java)
+            val mi = android.app.ActivityManager.MemoryInfo()
+            am.getMemoryInfo(mi)
+            val pct = if (mi.totalMem > 0) ((mi.totalMem - mi.availMem) * 100 / mi.totalMem).toInt() else 0
+            hudRam?.text = "RAM $pct%"
+            hudRam?.setTextColor(Color.parseColor(if (pct >= 85) "#FBBF24" else "#F4F4F5"))
+        } catch (e: Exception) {
+            hudRam?.text = "RAM —"
+        }
+
+        // Consumo de energia (corrente × tensão da bateria)
+        try {
+            val bm = getSystemService(BatteryManager::class.java)
+            val microA = kotlin.math.abs(bm.getLongProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW))
+            val mV = b?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0) ?: 0
+            // Alguns aparelhos informam em mA em vez de µA
+            val amps = if (microA in 1..20_000) microA / 1000.0 else microA / 1_000_000.0
+            val watts = amps * mV / 1000.0
+            hudWatt?.text = if (watts > 0.05) String.format("%.1f W", watts) else "— W"
+            hudWatt?.setTextColor(Color.parseColor(if (watts >= 8) "#FBBF24" else "#F4F4F5"))
+        } catch (e: Exception) {
+            hudWatt?.text = "— W"
+        }
+
+        // Taxa da tela agora
+        try {
+            @Suppress("DEPRECATION")
+            val hz = getSystemService(WindowManager::class.java).defaultDisplay.refreshRate
+            hudHz?.text = if (hz > 0) String.format("%.0f Hz", hz) else "— Hz"
+        } catch (e: Exception) {
+            hudHz?.text = "— Hz"
+        }
     }
 
     private fun hideHud() {
@@ -841,6 +926,9 @@ class CleanerService : AccessibilityService() {
         hudBat = null
         hudPing = null
         hudClock = null
+        hudRam = null
+        hudWatt = null
+        hudHz = null
     }
 
     // ------------------------------------------------------------------

@@ -1,16 +1,12 @@
-## Overdrive 2.0: o super app de desempenho para jogos
+## Overdrive 2.0.1: HUD consertado e mais completo
 
-Se você já tem uma versão anterior, o próprio app avisa e instala esta. Também dá para baixar o APK abaixo. Precisa de Android 11 ou mais novo.
+Se você já tem uma versão anterior, o próprio app avisa e instala esta. Também dá para baixar o APK abaixo.
 
 ### Novidades
-- **Relatório de cada partida:** ao sair do jogo chega um resumo com tempo jogado, bateria gasta, temperatura máxima e ping médio
-- **Histórico de partidas:** os últimos 7 dias (partidas, tempo jogado, temperatura máxima) e o detalhe de cada jogo. Fica na aba Jogos e em Opções
-- **Mira na tela:** 5 estilos, 6 cores, tamanho, opacidade e posição ajustáveis, com prévia e teste de 5 segundos. É só visual: não mexe no jogo
-- **Central de rede:** teste de velocidade (download, upload e ping), detalhes do Wi-Fi (sinal, 2,4 ou 5 GHz) e o **DNS mais rápido**, que mede Cloudflare, Google, Quad9 e AdGuard e mostra como usar o melhor no DNS privado
-- **Teste de estabilidade (throttling)** na Ferramenta GFX: força o processador por 2 minutos e mostra num gráfico quanto desempenho ele perde quando esquenta
-- **Brilho no perfil de cada jogo:** cada jogo pode abrir com o brilho em 75% ou 100%, e o brilho volta ao normal quando você sai
-- **Atalhos novos no Painel:** LIMPAR, MIRA, HUD, GFX e REDE. Tocar nos cartões de Wi-Fi e Móvel abre a Central de rede
+- **O HUD aparece em qualquer jogo.** Antes ele só aparecia quando o jogo era aberto pelo Overdrive ou com a detecção automática ligada. A mira segue a mesma regra
+- **Tela do HUD** (atalho HUD no Painel): liga e desliga o HUD, escolhe o que mostrar e tem o botão "Testar na tela por 8 segundos"
+- **Itens novos no HUD:** uso da RAM, consumo em watts e taxa da tela em Hz, além de temperatura, bateria, ping e hora
+- Aviso quando o Assistente está parado, com o atalho para resolver
 
-Para o relatório de partidas e a mira, ative "Detectar jogos automaticamente" (usa o Assistente).
-
-Sem anúncios e sem coleta de dados.
+### Sobre o FPS
+O Android não deixa um app comum ler o FPS de outro app. Só o sistema ou um celular com root conseguem. Na Xiaomi e no Poco, o FPS real está no monitor de desempenho do Game Turbo do próprio sistema, que dá para usar junto com o HUD do Overdrive.

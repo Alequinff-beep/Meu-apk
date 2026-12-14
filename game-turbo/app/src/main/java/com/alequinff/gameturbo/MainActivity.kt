@@ -490,7 +490,7 @@ class MainActivity : Activity() {
         }
         tiles.addView(tile(R.drawable.ic_nav_clean, "LIMPAR", false) { quickOptimize() }, tileLp())
         tiles.addView(tile(R.drawable.ic_crosshair, "MIRA", prefs.getBoolean("xhair", false)) { openSub("xhair") }, tileLp())
-        tiles.addView(tile(R.drawable.ic_hud, "HUD", prefs.getBoolean("hud", false)) { toggleHud() }, tileLp())
+        tiles.addView(tile(R.drawable.ic_hud, "HUD", prefs.getBoolean("hud", false)) { openSub("hud") }, tileLp())
         tiles.addView(tile(R.drawable.ic_tune, "GFX", false) { openSub("gfx") }, tileLp())
         tiles.addView(tile(R.drawable.ic_wifi, "REDE", false) { openSub("network") }, tileLp())
         col.addView(tiles)
@@ -577,6 +577,8 @@ class MainActivity : Activity() {
         col.addView(card().apply {
             setPadding(dp(16), dp(6), dp(12), dp(6))
             addView(settingRow("Histórico de partidas", "Resumo de cada partida") { openSub("sessions") })
+            addView(divider(4))
+            addView(settingRow("HUD de jogo", "Temperatura, bateria, ping e mais por cima do jogo") { openSub("hud") })
             addView(divider(4))
             addView(settingRow("Mira na tela", "Estilo, cor, tamanho e posição") { openSub("xhair") })
             addView(divider(4))
@@ -3805,6 +3807,7 @@ class MainActivity : Activity() {
                 "sessions" -> buildSessions()
                 "xhair" -> buildCrosshair()
                 "network" -> buildNetwork()
+                "hud" -> buildHudPage()
                 else -> buildOptions()
             }
         )
@@ -5144,6 +5147,90 @@ class MainActivity : Activity() {
         addView(primaryButton(if (stabRunning) "Parar teste" else if (scores.isEmpty()) "Iniciar teste (2 min)" else "Testar de novo") {
             if (stabRunning) stabRunning = false else startStability()
         })
+    }
+
+    // =====================================================================
+    // HUD de jogo
+    // =====================================================================
+
+    private fun buildHudPage(): View {
+        val col = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), 0, dp(16), dp(32))
+        }
+        col.addView(subHeader("HUD DE JOGO"))
+        col.addView(card().apply {
+            addView(
+                switchRow(
+                    "Mostrar HUD nos jogos",
+                    "Aparece por cima de qualquer jogo marcado como jogo. Arraste para mudar de lugar.",
+                    prefs.getBoolean("hud", false)
+                ) { v ->
+                    prefs.edit().putBoolean("hud", v).apply()
+                    if (v) {
+                        when {
+                            !CleanerService.isEnabled(ctx) -> showAssistantSetup()
+                            !CleanerService.isRunning() -> showAssistantNotRunning()
+                        }
+                    }
+                }
+            )
+        })
+
+        if (prefs.getBoolean("hud", false) && CleanerService.isEnabled(ctx) && !CleanerService.isRunning()) {
+            col.addView(space(12))
+            col.addView(card().apply {
+                background = surface(24, alpha(cBad, 26), alpha(cBad, 120))
+                addView(tv("O Assistente não está rodando", 15f, cText, fontMedium))
+                addView(tv("Sem ele o HUD não aparece. Na Xiaomi e no Poco, ative o Início automático do Overdrive.", 13f, cMuted).apply {
+                    setPadding(0, dp(4), 0, 0)
+                })
+                addView(smallButton("Resolver") { showAssistantNotRunning() })
+            })
+        }
+
+        col.addView(section("O que mostrar"))
+        col.addView(card().apply {
+            val items = listOf(
+                Triple("hudTemp", "Temperatura", "Fica amarela a partir de 38 °C e vermelha a partir de 42 °C"),
+                Triple("hudBat", "Bateria", "Porcentagem atual"),
+                Triple("hudPing", "Ping", "Medido a cada 4 segundos"),
+                Triple("hudRam", "Memória RAM", "Quanto da memória está em uso"),
+                Triple("hudWatt", "Consumo", "Quantos watts o celular está gastando agora"),
+                Triple("hudHz", "Taxa da tela", "Em Hz, como a tela está atualizando agora"),
+                Triple("hudClock", "Hora", "Relógio para não perder a hora")
+            )
+            items.forEachIndexed { i, (key, title, sub) ->
+                if (i > 0) addView(divider(10))
+                addView(switchRow(title, sub, prefs.getBoolean(key, true)) { v ->
+                    prefs.edit().putBoolean(key, v).apply()
+                    CleanerService.refreshHud()
+                })
+            }
+        })
+
+        col.addView(primaryButton("Testar na tela por 8 segundos") {
+            when {
+                !CleanerService.isEnabled(ctx) -> showAssistantSetup()
+                !CleanerService.previewHud(8000) -> showAssistantNotRunning()
+                else -> toast("O HUD aparece no topo da tela. Arraste para mover.")
+            }
+        })
+
+        col.addView(section("E o FPS?"))
+        col.addView(card().apply {
+            addView(tv(
+                "O Android não deixa um app comum ler o FPS de outro app: só o próprio sistema ou um celular com root. " +
+                    "Apps que mostram FPS sem root inventam o número ou mostram só a taxa da tela.\n\n" +
+                    "Para ver o FPS real no Xiaomi ou Poco: abra o jogo, deslize da borda da tela para abrir o Game Turbo " +
+                    "da Xiaomi e ative o monitor de desempenho. Dá para usar junto com o HUD do Overdrive.",
+                13f, cMuted
+            ))
+        })
+        return ScrollView(ctx).apply {
+            isVerticalScrollBarEnabled = false
+            addView(col)
+        }
     }
 
     // =====================================================================

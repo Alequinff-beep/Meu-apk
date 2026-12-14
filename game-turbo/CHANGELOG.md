@@ -1,5 +1,10 @@
 # Histórico de versões
 
+## v2.0.1: HUD consertado e mais completo
+- HUD e mira aparecem em qualquer jogo, não só em sessões abertas pelo Overdrive
+- Tela do HUD com itens configuráveis e teste de 8 segundos
+- Novos itens: RAM, consumo em watts, taxa da tela em Hz
+
 ## v2.0.0: o super app de desempenho para jogos
 - Relatório de cada partida e histórico de partidas
 - Mira na tela configurável
