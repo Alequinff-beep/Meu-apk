@@ -18,6 +18,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
+import android.speech.RecognizerIntent
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.util.Base64
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
@@ -30,6 +33,8 @@ import android.widget.Toast
 import androidx.core.content.FileProvider
 import androidx.webkit.WebViewAssetLoader
 import java.io.File
+import java.util.Locale
+import org.json.JSONObject
 
 /**
  * A Iara inteira roda aqui dentro: o HTML vem embutido no APK (pasta assets),
@@ -43,6 +48,7 @@ class MainActivity : Activity() {
         private const val REQ_FILE = 10
         private const val REQ_CAMERA = 11
         private const val REQ_NOTIFY = 12
+        private const val REQ_VOICE = 13
         private const val NOTIF_DONE = 7002
     }
 
@@ -51,7 +57,10 @@ class MainActivity : Activity() {
     private var cameraUri: Uri? = null
     private var resumed = false
     private var pageReady = false
-    private var pendingChat: String? = null
+    private val pendingJs = mutableListOf<String>()
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var ttsQueue: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -81,7 +90,7 @@ class MainActivity : Activity() {
         WorkService.onCancel = {
             runOnUiThread { web.evaluateJavascript("window.iaraStop && window.iaraStop()", null) }
         }
-        pendingChat = intent?.getStringExtra("chat")
+        handleIntent(intent)
 
         web.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
@@ -89,8 +98,8 @@ class MainActivity : Activity() {
 
             override fun onPageFinished(view: WebView, url: String) {
                 pageReady = true
-                pendingChat?.let { openChat(it) }
-                pendingChat = null
+                pendingJs.forEach { web.evaluateJavascript(it, null) }
+                pendingJs.clear()
             }
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -135,13 +144,120 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        val chat = intent.getStringExtra("chat") ?: return
-        if (pageReady) openChat(chat) else pendingChat = chat
+        handleIntent(intent)
     }
 
-    private fun openChat(chat: String) {
-        val safe = chat.replace("\\", "").replace("'", "")
-        web.evaluateJavascript("window.iaraOpenChat && window.iaraOpenChat('$safe')", null)
+    /** Roda JS na página (espera ela carregar, se preciso). */
+    private fun runJs(js: String) {
+        runOnUiThread { if (pageReady) web.evaluateJavascript(js, null) else pendingJs.add(js) }
+    }
+
+    private fun q(s: String?): String = JSONObject.quote(s ?: "")
+
+    /** Notificação tocada, atalho do ícone ou "Compartilhar → Iara". */
+    private fun handleIntent(i: Intent?) {
+        if (i == null) return
+        i.getStringExtra("chat")?.let { runJs("window.iaraOpenChat && window.iaraOpenChat(${q(it)})") }
+        when (i.action) {
+            "com.alequinff.iara.NEW" -> runJs("window.iaraAction && window.iaraAction('new')")
+            "com.alequinff.iara.TERM" -> runJs("window.iaraAction && window.iaraAction('term')")
+            "com.alequinff.iara.VOICE" -> runJs("window.iaraAction && window.iaraAction('voice')")
+            Intent.ACTION_SEND -> receiveShare(i)
+        }
+        // não repetir a mesma ação se a tela girar
+        i.action = Intent.ACTION_MAIN
+        i.removeExtra("chat")
+    }
+
+    private fun receiveShare(i: Intent) {
+        val text = listOfNotNull(i.getStringExtra(Intent.EXTRA_SUBJECT), i.getStringExtra(Intent.EXTRA_TEXT))
+            .filter { it.isNotBlank() }.distinct().joinToString("\n")
+        @Suppress("DEPRECATION")
+        val uri = i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+        var dataUrl = ""
+        var name = ""
+        var extraText = ""
+        if (uri != null) {
+            try {
+                val mime = contentResolver.getType(uri) ?: i.type ?: "application/octet-stream"
+                name = uri.lastPathSegment?.substringAfterLast('/')?.take(60) ?: "compartilhado"
+                val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                if (bytes != null && bytes.size <= 15_000_000) {
+                    if (mime.startsWith("image/")) {
+                        dataUrl = "data:$mime;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP)
+                        if (!name.contains('.')) name += ".jpg"
+                    } else if (mime.startsWith("text/") || mime.contains("json") || mime.contains("xml") || mime.contains("javascript")) {
+                        extraText = String(bytes, Charsets.UTF_8).take(200_000)
+                    }
+                } else if (bytes != null) toast("Arquivo grande demais (máx. 15 MB)")
+            } catch (_: Exception) {
+                toast("Não consegui abrir o que foi compartilhado")
+            }
+        }
+        val all = listOf(text, extraText).filter { it.isNotBlank() }.joinToString("\n\n")
+        if (all.isBlank() && dataUrl.isBlank()) return
+        runJs("window.iaraShared && window.iaraShared(${q(all)}, ${q(dataUrl)}, ${q(name)})")
+    }
+
+    // ---------- Voz: ouvir (falar com a Iara) ----------
+    private fun listen() {
+        val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Fale com a Iara")
+        }
+        try {
+            startActivityForResult(i, REQ_VOICE)
+        } catch (e: ActivityNotFoundException) {
+            toast("Este celular não tem reconhecimento de voz. Instale o app Google.")
+            runJs("window.iaraVoice && window.iaraVoice('', true)")
+        }
+    }
+
+    // ---------- Voz: falar (botão Ouvir) ----------
+    private fun speak(text: String) {
+        val t = tts
+        if (t == null) {
+            ttsQueue = text
+            tts = TextToSpeech(applicationContext) { status ->
+                ttsReady = status == TextToSpeech.SUCCESS
+                if (ttsReady) {
+                    tts?.language = Locale("pt", "BR")
+                    tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(id: String?) {}
+                        override fun onDone(id: String?) { if (id == "fim") runJs("window.iaraSpeakEnd && window.iaraSpeakEnd()") }
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(id: String?) { runJs("window.iaraSpeakEnd && window.iaraSpeakEnd()") }
+                    })
+                    ttsQueue?.let { speakNow(it) }
+                } else {
+                    toast("Sem voz instalada no celular")
+                    runJs("window.iaraSpeakEnd && window.iaraSpeakEnd()")
+                }
+                ttsQueue = null
+            }
+            return
+        }
+        if (ttsReady) speakNow(text) else ttsQueue = text
+    }
+
+    private fun speakNow(text: String) {
+        val t = tts ?: return
+        val max = (TextToSpeech.getMaxSpeechInputLength() - 100).coerceAtLeast(500)
+        val parts = mutableListOf<String>()
+        var rest = text.trim()
+        while (rest.length > max) {
+            var cut = rest.lastIndexOfAny(charArrayOf('.', '!', '?', '\n'), max)
+            if (cut < max / 2) cut = rest.lastIndexOf(' ', max)
+            if (cut <= 0) cut = max
+            parts.add(rest.substring(0, cut + 1))
+            rest = rest.substring(cut + 1).trim()
+        }
+        if (rest.isNotEmpty()) parts.add(rest)
+        t.stop()
+        parts.forEachIndexed { idx, p ->
+            t.speak(p, if (idx == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, if (idx == parts.lastIndex) "fim" else "p$idx")
+        }
     }
 
     override fun onPause() {
@@ -160,6 +276,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         WorkService.onCancel = null
+        try { tts?.shutdown() } catch (_: Exception) { }
         super.onDestroy()
     }
 
@@ -226,6 +343,12 @@ class MainActivity : Activity() {
                 }
             } else null
             REQ_CAMERA -> if (resultCode == RESULT_OK) cameraUri?.let { arrayOf(it) } else null
+            REQ_VOICE -> {
+                val txt = if (resultCode == RESULT_OK)
+                    data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull() ?: "" else ""
+                runJs("window.iaraVoice && window.iaraVoice(${q(txt)}, true)")
+                return
+            }
             else -> return
         }
         fileCallback?.onReceiveValue(result)
@@ -250,6 +373,16 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun version(): String = BuildConfig.VERSION_NAME
+
+        // ----- Voz -----
+        @JavascriptInterface
+        fun listen() { runOnUiThread { this@MainActivity.listen() } }
+
+        @JavascriptInterface
+        fun speak(text: String) { runOnUiThread { this@MainActivity.speak(text) } }
+
+        @JavascriptInterface
+        fun stopSpeak() { runOnUiThread { try { tts?.stop() } catch (_: Exception) { } } }
 
         // ----- Segundo plano + notificações -----
         @JavascriptInterface

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="nova"
+        android:enabled="true"
+        android:icon="@drawable/sc_new"
+        android:shortcutShortLabel="@string/sc_new"
+        android:shortcutLongLabel="@string/sc_new">
+        <intent
+            android:action="com.alequinff.iara.NEW"
+            android:targetPackage="com.alequinff.iara"
+            android:targetClass="com.alequinff.iara.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="voz"
+        android:enabled="true"
+        android:icon="@drawable/sc_voice"
+        android:shortcutShortLabel="@string/sc_voice"
+        android:shortcutLongLabel="@string/sc_voice">
+        <intent
+            android:action="com.alequinff.iara.VOICE"
+            android:targetPackage="com.alequinff.iara"
+            android:targetClass="com.alequinff.iara.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="terminal"
+        android:enabled="true"
+        android:icon="@drawable/sc_term"
+        android:shortcutShortLabel="@string/sc_term"
+        android:shortcutLongLabel="@string/sc_term">
+        <intent
+            android:action="com.alequinff.iara.TERM"
+            android:targetPackage="com.alequinff.iara"
+            android:targetClass="com.alequinff.iara.MainActivity" />
+    </shortcut>
+</shortcuts>

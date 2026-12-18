@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sc_new">Nova conversa</string>
+    <string name="sc_voice">Falar com a Iara</string>
+    <string name="sc_term">Terminal</string>
+</resources>
